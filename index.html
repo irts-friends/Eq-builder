@@ -275,6 +275,14 @@
           <p class="hint">Extracts journey rows (dates, train no., times, stations, km, days, object, rate) from an existing TA Journal PDF.</p>
         </div>
 
+        <div class="ta-cont-toggle-box" id="taContToggleBox">
+          <span class="ta-cont-label">In continuation of the TA Bill of <strong id="taContPrevMonthYearLabel">Previous, Year</strong></span>
+          <button type="button" id="taContToggleBtn" class="ta-cont-toggle-btn" role="switch" aria-checked="false" aria-pressed="false">
+            <span class="ta-cont-switch-track" aria-hidden="true"><span class="ta-cont-switch-thumb"></span></span>
+            <span class="ta-cont-pill" id="taContPill">OFF</span>
+          </button>
+        </div>
+
         <div class="ta-form-box" id="taEntryFormBox">
           <div class="ta-subtabs" role="tablist" aria-label="Entry type">
             <button type="button" id="taSubTabTravel" role="tab" aria-selected="true">Travel Entry</button>
@@ -322,7 +330,7 @@
                 <option value="0">0% (Travel / Nil)</option>
               </select>
             </div>
-            <div class="field"><label for="taJRate">Rate / Totol amount</label>
+            <div class="field"><label for="taJRate">Rate / Total amount</label>
               <input id="taJRate" class="mono" readonly tabindex="-1" placeholder="Auto calculated" autocomplete="off">
             </div>
             <div class="field wide"><label for="taJObject">Object of Journey</label>
@@ -346,9 +354,10 @@
                 <option value="100" selected>100% per day</option>
                 <option value="70">70% per day</option>
                 <option value="30">30% per day</option>
+                <option value="hq">At Headquarters</option>
               </select>
             </div>
-            <div class="field"><label for="taNTRate">Rate / Totol amount</label>
+            <div class="field"><label for="taNTRate">Rate / Total amount</label>
               <input id="taNTRate" class="mono" readonly tabindex="-1" placeholder="Auto calculated" autocomplete="off">
             </div>
             <div class="field wide"><label for="taNTObject">Object of Journey</label>

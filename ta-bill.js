@@ -349,7 +349,10 @@
   });
 
   if ($('taMonth')) {
-    $('taMonth').addEventListener('change', renderAll);
+    $('taMonth').addEventListener('change', function () {
+      syncContinuationToggleUI();
+      renderAll();
+    });
   }
   if ($('taContingent')) {
     $('taContingent').addEventListener('input', renderAll);
@@ -427,7 +430,12 @@
     return (!isNaN(d) && d > 0) ? d : 1;
   }
 
+  function isHeadquartersSlab(slabVal) {
+    return String(slabVal || '').toLowerCase() === 'hq';
+  }
+
   function computeEntryAmount(e) {
+    if (isHeadquartersSlab(e.slab)) return 0;
     var daily = syncDailyRateFromLevel();
     var pct = parseFloat(e.slab);
     if (isNaN(pct)) pct = 100;
@@ -500,6 +508,9 @@
       var amt = computeEntryAmount(e);
       var days = getEntryDayCount(e);
       var slab = String(e.slab || '');
+      if (isHeadquartersSlab(slab)) {
+        return;
+      }
       if (slab === '30') {
         c30 += days;
         amt30 += amt;
@@ -599,11 +610,16 @@
   function updateEntryRateBox() {
     var daily = syncDailyRateFromLevel();
     if (activeEntryType === 'nontravel') {
-      var pctNT = parseFloat($('taNTSlab').value);
+      var slabRawNT = $('taNTSlab').value;
+      $('taNTRate').readOnly = true;
+      if (isHeadquartersSlab(slabRawNT)) {
+        $('taNTRate').value = 'TA not applicable';
+        return;
+      }
+      var pctNT = parseFloat(slabRawNT);
       if (isNaN(pctNT)) pctNT = 100;
       var daysNT = parseFloat($('taNTDays').value) || 0;
       var amtNT = Math.round((daily * (pctNT / 100) * daysNT) * 100) / 100;
-      $('taNTRate').readOnly = true;
       $('taNTRate').value = daysNT > 0 ? buildRateFormulaString(daily, pctNT, daysNT, amtNT) : '';
     } else {
       var pctT = parseFloat($('taJSlab').value);
@@ -723,7 +739,7 @@
       var badNtTo = !ntTo || (!!ntFrom && !!ntTo && ntTo < ntFrom);
       var badNtDays = isNaN(ntDays) || ntDays <= 0;
       var badNtSlab = !ntSlab;
-      var badNtRate = !ntRate;
+      var badNtRate = !ntRate && !isHeadquartersSlab(ntSlab);
       var badNtObj = !ntObj;
 
       if (badNtFrom) errs.push('From Date is mandatory for Non-travel Entry.');
@@ -731,7 +747,7 @@
       else if (ntFrom && ntTo < ntFrom) errs.push('To Date cannot be earlier than From Date.');
       if (badNtDays) errs.push('No. Of Days is mandatory and must be greater than 0.');
       if (badNtSlab) errs.push('TA Percentage is mandatory.');
-      if (badNtRate) errs.push('Rate / Totol amount is mandatory.');
+      if (badNtRate) errs.push('Rate / Total amount is mandatory.');
       if (badNtObj) errs.push('Object of Journey is mandatory.');
 
       if (shouldHighlight) {
@@ -777,7 +793,7 @@
       if (badJTo) errs.push('Station To is mandatory.');
       if (badJDays) errs.push('No. Of Days is mandatory and must be greater than 0.');
       if (badJSlab) errs.push('TA Percentage is mandatory.');
-      if (badJRate) errs.push('Rate / Totol amount is mandatory.');
+      if (badJRate) errs.push('Rate / Total amount is mandatory.');
       if (badJObj) errs.push('Object of Journey is mandatory.');
 
       if (shouldHighlight) {
@@ -1152,7 +1168,7 @@
 
       var badge = document.createElement('span');
       badge.className = 'chip ok';
-      badge.textContent = calcFormula;
+      badge.textContent = isHeadquartersSlab(e.slab) ? 'TA not applicable' : calcFormula;
 
       top.appendChild(title);
       top.appendChild(badge);
@@ -1258,6 +1274,7 @@
       : esc(fromStr);
 
     if (e.entryType === 'nontravel') {
+      var isHqRow = isHeadquartersSlab(e.slab);
       return (
         '<tr>' +
           hwCell(dateCellHtml, 'ta-date-cell') +
@@ -1269,8 +1286,8 @@
           '<td></td>' +
           hwCell(esc(daysLabel), '') +
           hwCell(esc(e.object), 'ta-obj-cell') +
-          hwCell(esc(rateCellText), 'ta-rate-formula-cell') +
-          hwCell(esc(rp.p), 'ta-num-cell') +
+          (isHqRow ? '<td></td>' : hwCell(esc(rateCellText), 'ta-rate-formula-cell')) +
+          (isHqRow ? '<td></td>' : hwCell(esc(rp.p), 'ta-num-cell')) +
         '</tr>'
       );
     }
@@ -1296,6 +1313,55 @@
     return '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>';
   }
 
+  var continuationEnabled = false;
+
+  var FULL_MONTHS_LIST = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+
+  function getPreviousMonthYear() {
+    var selMonth = $('taMonth') ? $('taMonth').value.trim() : '';
+    var selYearRaw = $('taYear') ? $('taYear').value.trim() : '';
+    var parsedYear = parseInt(selYearRaw, 10);
+    var hasYear = !isNaN(parsedYear);
+    var yrDisplay = hasYear ? String(parsedYear) : 'Year';
+
+    var idx = FULL_MONTHS_LIST.indexOf(selMonth);
+    if (idx === -1) {
+      return { month: 'Previous', year: yrDisplay };
+    }
+    var prevIdx = (idx + 11) % 12;
+    var prevYear = hasYear ? (idx === 0 ? String(parsedYear - 1) : String(parsedYear)) : 'Year';
+    return { month: FULL_MONTHS_LIST[prevIdx], year: prevYear };
+  }
+
+  function getContinuationLineText() {
+    var prev = getPreviousMonthYear();
+    return 'In continuation of the TA Bill of ' + prev.month + ', ' + prev.year;
+  }
+
+  function syncContinuationToggleUI() {
+    var btn = $('taContToggleBtn');
+    var box = $('taContToggleBox');
+    var pill = $('taContPill');
+    var lbl = $('taContPrevMonthYearLabel');
+    var prev = getPreviousMonthYear();
+
+    if (lbl) lbl.textContent = prev.month + ', ' + prev.year;
+    if (btn) btn.setAttribute('aria-pressed', continuationEnabled ? 'true' : 'false');
+    if (box) box.classList.toggle('is-active', !!continuationEnabled);
+    if (pill) pill.textContent = continuationEnabled ? 'ON' : 'OFF';
+  }
+
+  if ($('taContToggleBtn')) {
+    $('taContToggleBtn').addEventListener('click', function () {
+      continuationEnabled = !continuationEnabled;
+      syncContinuationToggleUI();
+      renderAll();
+    });
+  }
+
   function renderPaperPreview(sortedList, sum) {
     var paper = $('taPaperPreview');
     var railway = $('taRailway').value.trim() || 'Northern Railway (NR)';
@@ -1313,14 +1379,28 @@
     var rulesRaw = $('taRules').value.trim();
     var mode = $('taTravelMode').value || 'Rail';
 
-    var p1Cap = 24;
+    syncContinuationToggleUI();
+    var p1TotalSlots = 24;
     var p2Cap = 10;
-    var p1Rows = sortedList.slice(0, p1Cap);
-    var p2Rows = sortedList.slice(p1Cap);
-
     var p1Body = '';
-    for (var i = 0; i < p1Cap; i++) {
-      p1Body += p1Rows[i] ? buildJournalRowHtml(p1Rows[i]) : buildEmptyRowHtml();
+    var p1EntrySlots = p1TotalSlots;
+
+    if (continuationEnabled) {
+      p1Body += '<tr><td colspan="11" class="ta-cont-merged-cell ta-handwritten">' + esc(getContinuationLineText()) + '</td></tr>';
+      p1EntrySlots = p1TotalSlots - 1;
+    }
+
+    var p1Rows = sortedList.slice(0, p1EntrySlots);
+    var p2Rows = sortedList.slice(p1EntrySlots);
+
+    for (var i = 0; i < p1Rows.length; i++) {
+      p1Body += buildJournalRowHtml(p1Rows[i]);
+    }
+    // Only add unfilled blank rows on Page 1 when entries do not overflow Page 1
+    if (sortedList.length <= p1EntrySlots) {
+      for (var bIdx = p1Rows.length; bIdx < p1EntrySlots; bIdx++) {
+        p1Body += buildEmptyRowHtml();
+      }
     }
 
     var p2RowCount = Math.max(p2Cap, p2Rows.length);
@@ -1399,7 +1479,7 @@
               '<td class="ta-handwritten">Rs. ' + sum.contingent.toFixed(2) + '</td>' +
             '</tr>' +
             '<tr>' +
-              '<td colspan="2"><strong>Total Amount Rs.</strong></td>' +
+              '<td colspan="2"><strong>Total Amount Rs. ( <span class="ta-handwritten">Rupees ' + esc(wordsStr) + '</span> )</strong></td>' +
               '<td class="ta-handwritten"><strong>Rs. ' + grandRp.rs + '.' + grandRp.p + '</strong></td>' +
             '</tr>' +
           '</tbody>' +
@@ -1542,6 +1622,7 @@
       'table.ta-journal-tbl, table.ta-summary-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 9pt; }' +
       'table.ta-journal-tbl th, table.ta-journal-tbl td, table.ta-summary-tbl th, table.ta-summary-tbl td { border: 0.75pt solid #000; padding: 2.5pt 3pt; text-align: center; vertical-align: middle; word-wrap: break-word; }' +
       'table.ta-journal-tbl td { height: 21.5pt; }' +
+      'table.ta-journal-tbl td.ta-cont-merged-cell { text-align: left !important; padding: 4pt 6pt 4pt 14pt !important; }' +
       'table.ta-journal-tbl td.ta-date-cell { font-size: 8.2pt; line-height: 1.15; }' +
       'table.ta-journal-tbl td.ta-obj-cell { text-align: left; font-size: 8.5pt; }' +
       'table.ta-journal-tbl td.ta-rate-formula-cell { text-align: right; font-size: 7.8pt; line-height: 1.15; }' +
