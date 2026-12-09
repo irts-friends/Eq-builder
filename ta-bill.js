@@ -19,6 +19,7 @@
     taDept: 'Admin/General',
     taHq: 'IRITM/LKO',
     taPfNo: '0642980xxxx',
+    taHrmsId: '',
     taBillUnit: '0306-013',
     taPay: '',
     taLevel: '10',
@@ -31,13 +32,13 @@
 
   var EMP_PERSIST_IDS = [
     'taYear', 'taName', 'taDesignation', 'taDept', 'taHq',
-    'taPfNo', 'taBillUnit', 'taPay', 'taLevel', 'taDailyRate',
+    'taPfNo', 'taHrmsId', 'taBillUnit', 'taPay', 'taLevel', 'taDailyRate',
     'taDoa', 'taRailway', 'taRules', 'taTravelMode'
   ];
 
   var EMP_LOCKABLE_IDS = [
     'taMonth', 'taYear', 'taName', 'taDesignation', 'taDept', 'taHq',
-    'taPfNo', 'taBillUnit', 'taPay', 'taLevel', 'taDoa',
+    'taPfNo', 'taHrmsId', 'taBillUnit', 'taPay', 'taLevel', 'taDoa',
     'taRailway', 'taRules'
   ];
 
@@ -140,6 +141,7 @@
     var deptVal = $('taDept') ? $('taDept').value.trim() : '';
     var hqVal = $('taHq') ? $('taHq').value.trim() : '';
     var pfVal = $('taPfNo') ? $('taPfNo').value.trim() : '';
+    var hrmsVal = $('taHrmsId') ? $('taHrmsId').value.trim() : '';
     var billUnitVal = $('taBillUnit') ? $('taBillUnit').value.trim() : '';
     var payVal = $('taPay') ? $('taPay').value.trim() : '';
     var levelVal = $('taLevel') ? $('taLevel').value.trim() : '';
@@ -178,6 +180,11 @@
       errors.push('PF No. / Employee ID is mandatory and must be a number (replace xxxx with your last 4 digits).');
     }
 
+    var badHrms = !hrmsVal;
+    if (badHrms) {
+      errors.push('HRMS ID is mandatory.');
+    }
+
     var badBillUnit = !billUnitVal;
     if (badBillUnit) errors.push('Bill Unit No. is mandatory.');
 
@@ -207,6 +214,7 @@
       setFieldError('taDept', badDept);
       setFieldError('taHq', badHq);
       setFieldError('taPfNo', badPf);
+      setFieldError('taHrmsId', badHrms);
       setFieldError('taBillUnit', badBillUnit);
       setFieldError('taPay', badPay);
       setFieldError('taLevel', badLevel);
@@ -351,8 +359,12 @@
   if ($('taMonth')) {
     $('taMonth').addEventListener('change', function () {
       syncContinuationToggleUI();
+      onPeriodChange();
       renderAll();
     });
+  }
+  if ($('taYear')) {
+    $('taYear').addEventListener('change', onPeriodChange);
   }
   if ($('taContingent')) {
     $('taContingent').addEventListener('input', renderAll);
@@ -424,6 +436,96 @@
     return Math.round((d2 - d1) / 86400000) + 1;
   }
 
+  // ---- Month / Year restriction for journey dates ----
+  var APP_MIN_DATE = '2026-01-01';
+  var APP_MAX_DATE = '2027-12-31';
+  var DATE_INPUT_IDS = ['taJFromDate', 'taJToDate', 'taNTFromDate', 'taNTToDate'];
+
+  function getDateBounds() {
+    var monthName = $('taMonth') ? $('taMonth').value.trim() : '';
+    var yr = $('taYear') ? parseInt($('taYear').value, 10) : NaN;
+    var mIdx = FULL_MONTHS_LIST.indexOf(monthName);
+    if (mIdx === -1 || isNaN(yr)) {
+      return { min: APP_MIN_DATE, max: APP_MAX_DATE, label: '', isMonth: false };
+    }
+    var mm = ('0' + (mIdx + 1)).slice(-2);
+    var lastDay = new Date(Date.UTC(yr, mIdx + 1, 0)).getUTCDate();
+    return {
+      min: yr + '-' + mm + '-01',
+      max: yr + '-' + mm + '-' + ('0' + lastDay).slice(-2),
+      label: monthName + ' ' + yr,
+      isMonth: true
+    };
+  }
+
+  function isDateOutsideBounds(iso, bounds) {
+    return !!iso && (iso < bounds.min || iso > bounds.max);
+  }
+
+  function entryOutsideBounds(e, bounds) {
+    return isDateOutsideBounds(e.date, bounds) || isDateOutsideBounds(e.toDate || e.date, bounds);
+  }
+
+  function dateRangeMessage(fieldLabel, bounds) {
+    return bounds.isMonth
+      ? fieldLabel + ' must be within ' + bounds.label + ' (the month selected in Employee Details).'
+      : fieldLabel + ' must be between January 2026 and December 2027.';
+  }
+
+  function showDateHint(msg, isErr) {
+    var h = $('taDateHint');
+    if (!h) return;
+    h.textContent = msg;
+    h.className = 'hint' + (isErr ? ' err' : '');
+  }
+
+  function refreshDateHint() {
+    var b = getDateBounds();
+    showDateHint(b.isMonth
+      ? 'Dates are limited to ' + b.label + ', the month selected in Employee Details.'
+      : 'Select the month and year in Employee Details to limit dates to that month.', false);
+  }
+
+  function applyDateLimits() {
+    var b = getDateBounds();
+    DATE_INPUT_IDS.forEach(function (id) {
+      var el = $(id);
+      if (!el) return;
+      el.min = b.min;
+      el.max = b.max;
+    });
+    refreshDateHint();
+  }
+
+  function clampDateInput(el) {
+    var b = getDateBounds();
+    if (!isDateOutsideBounds(el.value, b)) return false;
+    el.value = '';
+    setFieldError(el.id, true);
+    showDateHint(b.isMonth
+      ? 'That date is outside ' + b.label + ' and was cleared. Choose a date in ' + b.label + '.'
+      : 'That date was cleared. Choose a date between January 2026 and December 2027.', true);
+    return true;
+  }
+
+  function onPeriodChange() {
+    applyDateLimits();
+    var b = getDateBounds();
+    var cleared = 0;
+    DATE_INPUT_IDS.forEach(function (id) {
+      var el = $(id);
+      if (el && isDateOutsideBounds(el.value, b)) {
+        el.value = '';
+        setFieldError(id, true);
+        cleared++;
+      }
+    });
+    if (cleared) {
+      showDateHint(cleared + ' date' + (cleared === 1 ? '' : 's') + ' in the entry form ' +
+        (cleared === 1 ? 'was' : 'were') + ' outside ' + b.label + ' and cleared. Choose dates in ' + b.label + '.', true);
+    }
+  }
+
   // ---- Amount, Rate Formula String & Number to Words (Indian Rupees) ----
   function getEntryDayCount(e) {
     var d = parseFloat(e.daysCount);
@@ -434,8 +536,14 @@
     return String(slabVal || '').toLowerCase() === 'hq';
   }
 
+  function isNoTaSlab(slabVal) {
+    var s = String(slabVal == null ? '' : slabVal).trim().toLowerCase();
+    if (s === 'hq') return true;
+    return s !== '' && !isNaN(parseFloat(s)) && parseFloat(s) === 0;
+  }
+
   function computeEntryAmount(e) {
-    if (isHeadquartersSlab(e.slab)) return 0;
+    if (isNoTaSlab(e.slab)) return 0;
     var daily = syncDailyRateFromLevel();
     var pct = parseFloat(e.slab);
     if (isNaN(pct)) pct = 100;
@@ -508,7 +616,7 @@
       var amt = computeEntryAmount(e);
       var days = getEntryDayCount(e);
       var slab = String(e.slab || '');
-      if (isHeadquartersSlab(slab)) {
+      if (isNoTaSlab(e.slab)) {
         return;
       }
       if (slab === '30') {
@@ -597,22 +705,35 @@
     updateEntryRateBox();
   }
 
-  $('taJFromDate').addEventListener('change', autoFillTravelDays);
-  $('taJToDate').addEventListener('change', autoFillTravelDays);
+  function onDateFieldChange(el, autoFill) {
+    if (!clampDateInput(el)) refreshDateHint();
+    autoFill();
+  }
+
+  $('taJFromDate').addEventListener('change', function () { onDateFieldChange(this, autoFillTravelDays); });
+  $('taJToDate').addEventListener('change', function () { onDateFieldChange(this, autoFillTravelDays); });
   $('taJDays').addEventListener('input', updateEntryRateBox);
   $('taJSlab').addEventListener('change', updateEntryRateBox);
 
-  $('taNTFromDate').addEventListener('change', autoFillNonTravelDays);
-  $('taNTToDate').addEventListener('change', autoFillNonTravelDays);
+  $('taNTFromDate').addEventListener('change', function () { onDateFieldChange(this, autoFillNonTravelDays); });
+  $('taNTToDate').addEventListener('change', function () { onDateFieldChange(this, autoFillNonTravelDays); });
   $('taNTDays').addEventListener('input', updateEntryRateBox);
   $('taNTSlab').addEventListener('change', updateEntryRateBox);
 
+  function syncNonTravelObjectLabel() {
+    var isHq = isHeadquartersSlab($('taNTSlab').value);
+    var lbl = $('taNTObjectLabel');
+    if (lbl) lbl.textContent = isHq ? 'Add HQ Location / Type of Leave' : 'Object of Journey';
+    $('taNTObject').placeholder = isHq ? 'e.g. At IRITM, Lucknow or On Casual Leave' : 'e.g. OJT at New Delhi';
+  }
+
   function updateEntryRateBox() {
     var daily = syncDailyRateFromLevel();
+    syncNonTravelObjectLabel();
     if (activeEntryType === 'nontravel') {
       var slabRawNT = $('taNTSlab').value;
       $('taNTRate').readOnly = true;
-      if (isHeadquartersSlab(slabRawNT)) {
+      if (isNoTaSlab(slabRawNT)) {
         $('taNTRate').value = 'TA not applicable';
         return;
       }
@@ -622,11 +743,16 @@
       var amtNT = Math.round((daily * (pctNT / 100) * daysNT) * 100) / 100;
       $('taNTRate').value = daysNT > 0 ? buildRateFormulaString(daily, pctNT, daysNT, amtNT) : '';
     } else {
-      var pctT = parseFloat($('taJSlab').value);
+      var slabRawT = $('taJSlab').value;
+      $('taJRate').readOnly = true;
+      if (isNoTaSlab(slabRawT)) {
+        $('taJRate').value = 'TA not applicable';
+        return;
+      }
+      var pctT = parseFloat(slabRawT);
       if (isNaN(pctT)) pctT = 100;
       var daysT = parseFloat($('taJDays').value) || 0;
       var amtT = Math.round((daily * (pctT / 100) * daysT) * 100) / 100;
-      $('taJRate').readOnly = true;
       $('taJRate').value = daysT > 0 ? buildRateFormulaString(daily, pctT, daysT, amtT) : '';
     }
   }
@@ -661,6 +787,7 @@
 
     clearFieldErrors(TRAVEL_FIELD_IDS);
     clearFieldErrors(NONTRAVEL_FIELD_IDS);
+    applyDateLimits();
     switchEntrySubTab(preserveTabType || activeEntryType || 'travel');
   }
 
@@ -672,6 +799,7 @@
     if (!item) return;
 
     editingId = id;
+    applyDateLimits();
     var isNT = item.entryType === 'nontravel';
     switchEntrySubTab(isNT ? 'nontravel' : 'travel');
 
@@ -735,20 +863,27 @@
       var ntRate = $('taNTRate').value.trim();
       var ntObj = $('taNTObject').value.trim();
 
-      var badNtFrom = !ntFrom;
-      var badNtTo = !ntTo || (!!ntFrom && !!ntTo && ntTo < ntFrom);
+      var ntBounds = getDateBounds();
+      var ntFromOut = isDateOutsideBounds(ntFrom, ntBounds);
+      var ntToOut = isDateOutsideBounds(ntTo, ntBounds);
+      var ntCrossMonth = !ntBounds.isMonth && !!ntFrom && !!ntTo && ntFrom.slice(0, 7) !== ntTo.slice(0, 7);
+      var badNtFrom = !ntFrom || ntFromOut;
+      var badNtTo = !ntTo || ntToOut || ntCrossMonth || (!!ntFrom && !!ntTo && ntTo < ntFrom);
       var badNtDays = isNaN(ntDays) || ntDays <= 0;
       var badNtSlab = !ntSlab;
-      var badNtRate = !ntRate && !isHeadquartersSlab(ntSlab);
+      var badNtRate = !ntRate && !isNoTaSlab(ntSlab);
       var badNtObj = !ntObj;
 
-      if (badNtFrom) errs.push('From Date is mandatory for Non-travel Entry.');
+      if (!ntFrom) errs.push('From Date is mandatory for Non-travel Entry.');
+      else if (ntFromOut) errs.push(dateRangeMessage('From Date', ntBounds));
       if (!ntTo) errs.push('To Date is mandatory for Non-travel Entry.');
+      else if (ntToOut) errs.push(dateRangeMessage('To Date', ntBounds));
       else if (ntFrom && ntTo < ntFrom) errs.push('To Date cannot be earlier than From Date.');
+      else if (ntCrossMonth) errs.push('From Date and To Date must be in the same month.');
       if (badNtDays) errs.push('No. Of Days is mandatory and must be greater than 0.');
       if (badNtSlab) errs.push('TA Percentage is mandatory.');
       if (badNtRate) errs.push('Rate / Total amount is mandatory.');
-      if (badNtObj) errs.push('Object of Journey is mandatory.');
+      if (badNtObj) errs.push((isHeadquartersSlab(ntSlab) ? 'HQ Location / Type of Leave' : 'Object of Journey') + ' is mandatory.');
 
       if (shouldHighlight) {
         setFieldError('taNTFromDate', badNtFrom);
@@ -771,8 +906,12 @@
       var jRate = $('taJRate').value.trim();
       var jObj = $('taJObject').value.trim();
 
-      var badJFromDate = !jFromDate;
-      var badJToDate = !jToDate || (!!jFromDate && !!jToDate && jToDate < jFromDate);
+      var jBounds = getDateBounds();
+      var jFromOut = isDateOutsideBounds(jFromDate, jBounds);
+      var jToOut = isDateOutsideBounds(jToDate, jBounds);
+      var jCrossMonth = !jBounds.isMonth && !!jFromDate && !!jToDate && jFromDate.slice(0, 7) !== jToDate.slice(0, 7);
+      var badJFromDate = !jFromDate || jFromOut;
+      var badJToDate = !jToDate || jToOut || jCrossMonth || (!!jFromDate && !!jToDate && jToDate < jFromDate);
       var badJTrain = !jTrain;
       var badJLeft = !jLeft;
       var badJArr = !jArr;
@@ -783,9 +922,12 @@
       var badJRate = !jRate;
       var badJObj = !jObj;
 
-      if (badJFromDate) errs.push('From Date is mandatory for Travel Entry.');
+      if (!jFromDate) errs.push('From Date is mandatory for Travel Entry.');
+      else if (jFromOut) errs.push(dateRangeMessage('From Date', jBounds));
       if (!jToDate) errs.push('To Date is mandatory for Travel Entry.');
+      else if (jToOut) errs.push(dateRangeMessage('To Date', jBounds));
       else if (jFromDate && jToDate < jFromDate) errs.push('To Date cannot be earlier than From Date.');
+      else if (jCrossMonth) errs.push('From Date and To Date must be in the same month.');
       if (badJTrain) errs.push('Train No./ Mode is mandatory.');
       if (badJLeft) errs.push('Departure Time is mandatory.');
       if (badJArr) errs.push('Arrival Time is mandatory.');
@@ -885,7 +1027,10 @@
       var mIdx = parseInt(refDateForMonth.slice(5, 7), 10) - 1;
       var fullMonths = ['January','February','March','April','May','June','July','August','September','October','November','December'];
       if (fullMonths[mIdx]) $('taMonth').value = fullMonths[mIdx];
-      if (!$('taYear').value) $('taYear').value = refDateForMonth.slice(0, 4);
+      var refYear = refDateForMonth.slice(0, 4);
+      if (refYear === '2026' || refYear === '2027') $('taYear').value = refYear;
+      saveEmployeeDetails();
+      applyDateLimits();
     }
 
     resetEntryForm(activeEntryType);
@@ -939,6 +1084,10 @@
     if (!window.pdfjsLib) {
       throw new Error('PDF reader library could not load.');
     }
+    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
     var buf = await file.arrayBuffer();
     var pdf = await pdfjsLib.getDocument({ data: buf }).promise;
     var allItems = [];
@@ -947,14 +1096,47 @@
     for (var p = 1; p <= pdf.numPages; p++) {
       var page = await pdf.getPage(p);
       var tc = await page.getTextContent();
-      var pageItems = tc.items.map(function (it) {
-        return {
-          str: it.str,
-          x: it.transform[4],
-          y: it.transform[5],
-          page: p
-        };
+      var rawItems = tc.items
+        .filter(function (it) { return it && String(it.str || '').trim() !== ''; })
+        .map(function (it) {
+          var tr = it.transform || [1, 0, 0, 1, 0, 0];
+          return {
+            str: String(it.str),
+            x: Number(tr[4]) || 0,
+            y: Number(tr[5]) || 0,
+            w: Number(it.width) || 0,
+            page: p
+          };
+        });
+
+      rawItems.sort(function (a, b) {
+        if (Math.abs(b.y - a.y) > 2.8) return b.y - a.y;
+        return a.x - b.x;
       });
+
+      var pageItems = [];
+      rawItems.forEach(function (it) {
+        var clean = it.str.replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        var prev = pageItems.length ? pageItems[pageItems.length - 1] : null;
+        var prevRight = prev ? (prev.x + prev.w) : 0;
+        var gap = prev ? (it.x - prevRight) : 999;
+
+        if (prev && Math.abs(prev.y - it.y) <= 2.8 && gap >= -4 && gap <= 14) {
+          var needsSpace = gap > 2.2 && !/[-/]$/.test(prev.str) && !/^[-/]/.test(clean);
+          prev.str = prev.str + (needsSpace ? ' ' : '') + clean;
+          prev.w = Math.max(prev.w, (it.x + it.w) - prev.x);
+        } else {
+          pageItems.push({
+            str: clean,
+            x: it.x,
+            y: it.y,
+            w: it.w || (clean.length * 4.5),
+            page: p
+          });
+        }
+      });
+
       allItems = allItems.concat(pageItems);
 
       var sorted = pageItems.slice().sort(function (a, b) {
@@ -972,75 +1154,140 @@
     }
 
     var detectedYear = ($('taYear') && $('taYear').value.trim()) || '2026';
+    var detectedMonthName = '';
     var detectedMonthNum = '';
-    var ym = fullText.match(/month\s*([A-Za-z]{3,9})[\s\.\-]*year\s*(\d{4})/i) ||
+    var ym = fullText.match(/month\s+([A-Za-z]{3,9})\s+year\s+(\d{4})/i) ||
              fullText.match(/allowance\s+for\s+month\s*([A-Za-z]{3,9})[\s\.\-]*(\d{4})/i);
     if (ym) {
-      if (MONTH_MAP[ym[1].toLowerCase()]) detectedMonthNum = MONTH_MAP[ym[1].toLowerCase()];
+      var mLower = ym[1].toLowerCase();
+      if (MONTH_MAP[mLower]) {
+        detectedMonthNum = MONTH_MAP[mLower];
+        detectedMonthName = FULL_MONTHS_LIST[detectedMonthNum - 1] || '';
+      }
       if (ym[2] === '2026' || ym[2] === '2027') detectedYear = ym[2];
     }
 
+    if ($('taMonth') && !$('taMonth').value && detectedMonthName) {
+      $('taMonth').value = detectedMonthName;
+      syncContinuationToggleUI();
+    }
+
     var pdfDailyRate = syncDailyRateFromLevel();
+    var rateMatch = fullText.match(/Rs\.?\s*(800|900|1000|1125|1200|1250|1500)\s*[x×*]/i);
+    if (rateMatch) pdfDailyRate = parseFloat(rateMatch[1]);
 
     function colBucket(x) {
-      if (x < 82) return 0;
-      if (x < 128) return 1;
-      if (x < 178) return 2;
-      if (x < 228) return 3;
-      if (x < 270) return 4;
-      if (x < 313) return 5;
-      if (x < 356) return 6;
-      if (x < 398) return 7;
-      if (x < 481) return 8;
-      if (x < 533) return 9;
+      if (x < 88) return 0;
+      if (x < 132) return 1;
+      if (x < 176) return 2;
+      if (x < 218) return 3;
+      if (x < 258) return 4;
+      if (x < 292) return 5;
+      if (x < 332) return 6;
+      if (x < 366) return 7;
+      if (x < 462) return 8;
+      if (x < 548) return 9;
       return 10;
     }
 
     var extracted = [];
+
     for (var pg = 1; pg <= pdf.numPages; pg++) {
-      var pItems = allItems.filter(function (it) { return it.page === pg && it.str.trim() !== ''; });
-      pItems.sort(function (a, b) {
-        if (Math.abs(b.y - a.y) > 5) return b.y - a.y;
-        return a.x - b.x;
-      });
+      var pItems = allItems.filter(function (it) { return it.page === pg; });
+      if (!pItems.length) continue;
 
-      var rows = [];
+      var monthHdrItems = pItems.filter(function (it) { return it.x < 88 && /^Month$/i.test(it.str); });
+      var tableTopLimit = monthHdrItems.length
+        ? Math.min.apply(null, monthHdrItems.map(function (m) { return m.y; })) - 14
+        : 635;
+
+      var footerItems = pItems.filter(function (it) {
+        return /Total\s*\(in\s*words\)|^Summary$/i.test(it.str);
+      });
+      var tableBotLimit = footerItems.length
+        ? Math.max.apply(null, footerItems.map(function (f) { return f.y; })) + 10
+        : 270;
+
       pItems.forEach(function (it) {
-        var placed = false;
-        for (var r = 0; r < rows.length; r++) {
-          if (Math.abs(rows[r].y - it.y) <= 5) {
-            rows[r].items.push(it);
-            placed = true;
-            break;
-          }
+        if (it.x < 88) {
+          it.str = it.str.replace(/\s*([\/\-])\s*/g, '$1').trim();
         }
-        if (!placed) rows.push({ y: it.y, items: [it] });
       });
 
-      rows.forEach(function (row) {
-        var cols = ['', '', '', '', '', '', '', '', '', '', ''];
-        row.items.sort(function (a, b) { return a.x - b.x; });
-        row.items.forEach(function (it) {
-          var c = colBucket(it.x);
-          cols[c] = (cols[c] ? cols[c] + ' ' : '') + it.str.trim();
+      var anchors = pItems.filter(function (it) {
+        return it.x < 88 &&
+               it.y < tableTopLimit &&
+               it.y > tableBotLimit &&
+               !/in\s+continuation/i.test(it.str) &&
+               /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/.test(it.str);
+      });
+      anchors.sort(function (a, b) { return b.y - a.y; });
+
+      for (var idx = 0; idx < anchors.length; idx++) {
+        var anc = anchors[idx];
+        var nextAncY = (idx + 1 < anchors.length) ? anchors[idx + 1].y : null;
+
+        // Check if a trailing "-DD/MM/YY" end-date sits just below anc.y before nextAncY
+        var endDateItem = null;
+        pItems.forEach(function (it) {
+          if (it.x < 88 && /^\-\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/.test(it.str)) {
+            if (it.y < anc.y && it.y > (anc.y - 22) && (nextAncY === null || it.y > nextAncY)) {
+              endDateItem = it;
+            }
+          }
         });
 
-        var rawDate = cols[0].trim();
-        if (!rawDate || /month|date|total|summary|percentage|certified/i.test(rawDate)) return;
+        var bandTop = anc.y + 11;
+        var bandBot = endDateItem
+          ? (endDateItem.y - 6)
+          : (nextAncY !== null ? (nextAncY + 11) : tableBotLimit);
+        if (nextAncY !== null && bandBot < nextAncY + 11) {
+          bandBot = nextAncY + 11;
+        }
 
-        var rangeMatch = rawDate.match(/^(\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}|\d{1,2}[-\/][A-Za-z]{3})\s*[-–]\s*(\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}|\d{1,2}[-\/][A-Za-z]{3})$/);
+        var rowItems = pItems.filter(function (it) {
+          if (it.y >= tableTopLimit || it.y <= tableBotLimit) return false;
+          if (/in\s+continuation/i.test(it.str)) return false;
+          return it.y <= bandTop && it.y >= bandBot;
+        });
+
+        if (endDateItem && rowItems.indexOf(endDateItem) === -1) {
+          rowItems.push(endDateItem);
+        }
+
+        var cols = ['', '', '', '', '', '', '', '', '', '', ''];
+        rowItems.sort(function (a, b) {
+          if (Math.abs(b.y - a.y) > 2.5) return b.y - a.y;
+          return a.x - b.x;
+        });
+        rowItems.forEach(function (it) {
+          var b = colBucket(it.x);
+          cols[b] = (cols[b] ? cols[b] + ' ' : '') + it.str;
+        });
+
+        var rawDate = cols[0].replace(/\s+/g, '').trim();
+        if (!rawDate) continue;
+
         var isoDate = '';
         var isoToDate = '';
-        if (rangeMatch) {
-          isoDate = parseTaDateToken(rangeMatch[1], detectedYear, detectedMonthNum);
-          isoToDate = parseTaDateToken(rangeMatch[2], detectedYear, detectedMonthNum);
+        var dashMatch = rawDate.match(/^(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})(\-\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})$/);
+        if (dashMatch) {
+          isoDate = parseTaDateToken(dashMatch[1], detectedYear, detectedMonthNum);
+          isoToDate = parseTaDateToken(dashMatch[2].replace(/^\-/, ''), detectedYear, detectedMonthNum);
         } else {
           isoDate = parseTaDateToken(rawDate, detectedYear, detectedMonthNum);
         }
-        if (!isoDate) return;
+        if (!isoDate) continue;
 
         var hasContent = cols[1] || cols[4] || cols[5] || cols[7] || cols[8] || cols[9];
-        if (!hasContent) return;
+        if (!hasContent) continue;
+
+        var isNonTravel = !cols[1] && !cols[2] && !cols[3] && !cols[4] && !cols[5];
+
+        var dnDays = parseFloat((cols[7] || '').replace(/[^\d.]/g, ''));
+        if (isNaN(dnDays) || dnDays <= 0) {
+          dnDays = (isoToDate ? calcInclusiveDays(isoDate, isoToDate) : 1) || 1;
+        }
 
         var rateColText = (cols[9] || '').trim();
         var eqMatch = rateColText.match(/=\s*([\d.]+)/);
@@ -1050,24 +1297,25 @@
         var pVal = parseFloat((cols[10] || '').replace(/[^\d.]/g, ''));
         var totalAmt = (!isNaN(rsVal) ? rsVal : 0) + (!isNaN(pVal) ? pVal / 100 : 0);
 
-        var dnDays = parseFloat((cols[7] || '').replace(/[^\d.]/g, ''));
-        if (isNaN(dnDays) || dnDays <= 0) {
-          dnDays = (isoToDate ? calcInclusiveDays(isoDate, isoToDate) : 1) || 1;
-        }
-
         var slab = '100';
         var pctInFormula = rateColText.match(/(\d+(?:\.\d+)?)\s*%/);
-        if (pctInFormula && (pctInFormula[1] === '100' || pctInFormula[1] === '70' || pctInFormula[1] === '30' || pctInFormula[1] === '0')) {
-          slab = pctInFormula[1];
-        } else if (totalAmt === 0) {
+        if (pctInFormula) {
+          var pNum = parseFloat(pctInFormula[1]);
+          if (pNum === 0) slab = '0';
+          else if (pNum === 30) slab = '30';
+          else if (pNum === 70) slab = '70';
+          else if (pNum === 100) slab = '100';
+        } else if (isNonTravel && !rateColText) {
+          slab = 'hq';
+        } else if (totalAmt === 0 && !isNonTravel) {
           slab = '0';
-        } else if (pdfDailyRate > 0) {
+        } else if (pdfDailyRate > 0 && dnDays > 0) {
           var perDay = totalAmt / dnDays;
           var ratio = Math.round((perDay / pdfDailyRate) * 100);
-          if (ratio === 100 || ratio === 70 || ratio === 30) slab = String(ratio);
+          if (ratio === 100 || ratio === 70 || ratio === 30 || ratio === 0) {
+            slab = String(ratio);
+          }
         }
-
-        var isNonTravel = !cols[1] && !cols[2] && !cols[3] && !cols[4] && !cols[5];
 
         extracted.push({
           id: 'ta_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
@@ -1076,17 +1324,17 @@
           date: isoDate,
           toDate: isoToDate || isoDate,
           daysCount: dnDays,
-          train: isNonTravel ? '' : (cols[1] || '').trim(),
-          timeLeft: isNonTravel ? '' : (cols[2] || '').trim(),
-          timeArr: isNonTravel ? '' : (cols[3] || '').trim(),
-          from: isNonTravel ? '' : (cols[4] || '').trim().toUpperCase(),
-          to: isNonTravel ? '' : (cols[5] || '').trim().toUpperCase(),
+          train: isNonTravel ? '' : (cols[1] || '').replace(/\s+/g, ' ').trim(),
+          timeLeft: isNonTravel ? '' : (cols[2] || '').replace(/\s+/g, '').trim(),
+          timeArr: isNonTravel ? '' : (cols[3] || '').replace(/\s+/g, '').trim(),
+          from: isNonTravel ? '' : (cols[4] || '').replace(/\s+/g, '').trim().toUpperCase(),
+          to: isNonTravel ? '' : (cols[5] || '').replace(/\s+/g, '').trim().toUpperCase(),
           km: isNonTravel ? '' : (cols[6] || '').replace(/[^\d.]/g, ''),
           dayNight: padTwoDigits(dnDays),
           slab: slab,
-          object: (cols[8] || '').trim()
+          object: (cols[8] || '').replace(/\s+/g, ' ').trim()
         });
-      });
+      }
     }
 
     return extracted;
@@ -1160,7 +1408,7 @@
         (e.toDate && e.toDate !== e.date ? ' – ' + formatShortSlashDate(e.toDate) : '');
 
       if (isNT) {
-        title.innerHTML = '<span class="mono">#' + (idx + 1) + ' &middot; ' + esc(dateRangeStr) + '</span> &nbsp;<strong>Non-travel (' + esc(padTwoDigits(days)) + ' day' + (days === 1 ? '' : 's') + ')</strong>';
+        title.innerHTML = '<span class="mono">#' + (idx + 1) + ' &middot; ' + esc(dateRangeStr) + '</span> &nbsp;<strong>' + (isHeadquartersSlab(e.slab) ? 'At HQ / On Leave' : 'Non-travel') + ' (' + esc(padTwoDigits(days)) + ' day' + (days === 1 ? '' : 's') + ')</strong>';
       } else {
         var routeLabel = (e.from || '—') + ' → ' + (e.to || '—');
         title.innerHTML = '<span class="mono">#' + (idx + 1) + ' &middot; ' + esc(dateRangeStr) + '</span> &nbsp;<strong>' + esc(routeLabel) + '</strong>';
@@ -1168,7 +1416,7 @@
 
       var badge = document.createElement('span');
       badge.className = 'chip ok';
-      badge.textContent = isHeadquartersSlab(e.slab) ? 'TA not applicable' : calcFormula;
+      badge.textContent = isNoTaSlab(e.slab) ? 'TA not applicable' : calcFormula;
 
       top.appendChild(title);
       top.appendChild(badge);
@@ -1264,7 +1512,8 @@
     var pct = parseFloat(e.slab);
     if (isNaN(pct)) pct = 100;
     var days = getEntryDayCount(e);
-    var rateCellText = buildRateFormulaString(daily, pct, days, amt);
+    var noTa = isNoTaSlab(e.slab);
+    var rateCellText = noTa ? '' : buildRateFormulaString(daily, pct, days, amt);
     var daysLabel = padTwoDigits(days);
 
     var fromStr = formatShortSlashDate(e.date);
@@ -1274,7 +1523,6 @@
       : esc(fromStr);
 
     if (e.entryType === 'nontravel') {
-      var isHqRow = isHeadquartersSlab(e.slab);
       return (
         '<tr>' +
           hwCell(dateCellHtml, 'ta-date-cell') +
@@ -1286,8 +1534,8 @@
           '<td></td>' +
           hwCell(esc(daysLabel), '') +
           hwCell(esc(e.object), 'ta-obj-cell') +
-          (isHqRow ? '<td></td>' : hwCell(esc(rateCellText), 'ta-rate-formula-cell')) +
-          (isHqRow ? '<td></td>' : hwCell(esc(rp.p), 'ta-num-cell')) +
+          (noTa ? '<td></td>' : hwCell(esc(rateCellText), 'ta-rate-formula-cell')) +
+          (noTa ? '<td></td>' : hwCell(esc(rp.p), 'ta-num-cell')) +
         '</tr>'
       );
     }
@@ -1303,8 +1551,8 @@
         (e.km ? hwCell(esc(e.km), '') : '<td></td>') +
         hwCell(esc(daysLabel), '') +
         (e.object ? hwCell(esc(e.object), 'ta-obj-cell') : '<td class="ta-obj-cell"></td>') +
-        hwCell(esc(rateCellText), 'ta-rate-formula-cell') +
-        hwCell(esc(rp.p), 'ta-num-cell') +
+        (noTa ? '<td></td>' : hwCell(esc(rateCellText), 'ta-rate-formula-cell')) +
+        (noTa ? '<td></td>' : hwCell(esc(rp.p), 'ta-num-cell')) +
       '</tr>'
     );
   }
@@ -1367,6 +1615,7 @@
     var railway = $('taRailway').value.trim() || 'Northern Railway (NR)';
     var deptRaw = $('taDept').value.trim();
     var pfNoRaw = $('taPfNo').value.trim();
+    var hrmsRaw = $('taHrmsId') ? $('taHrmsId').value.trim() : '';
     var billUnitRaw = $('taBillUnit').value.trim();
     var hqRaw = $('taHq').value.trim();
     var empNameRaw = $('taName').value.trim();
@@ -1380,75 +1629,42 @@
     var mode = $('taTravelMode').value || 'Rail';
 
     syncContinuationToggleUI();
-    var p1TotalSlots = 24;
-    var p2Cap = 10;
-    var p1Body = '';
-    var p1EntrySlots = p1TotalSlots;
+
+    var minRows = 10;
+    var t1Body = '';
+    var usedRows = 0;
 
     if (continuationEnabled) {
-      p1Body += '<tr><td colspan="11" class="ta-cont-merged-cell ta-handwritten">' + esc(getContinuationLineText()) + '</td></tr>';
-      p1EntrySlots = p1TotalSlots - 1;
+      t1Body += '<tr><td colspan="11" class="ta-cont-merged-cell ta-handwritten">' + esc(getContinuationLineText()) + '</td></tr>';
+      usedRows += 1;
     }
 
-    var p1Rows = sortedList.slice(0, p1EntrySlots);
-    var p2Rows = sortedList.slice(p1EntrySlots);
-
-    for (var i = 0; i < p1Rows.length; i++) {
-      p1Body += buildJournalRowHtml(p1Rows[i]);
-    }
-    // Only add unfilled blank rows on Page 1 when entries do not overflow Page 1
-    if (sortedList.length <= p1EntrySlots) {
-      for (var bIdx = p1Rows.length; bIdx < p1EntrySlots; bIdx++) {
-        p1Body += buildEmptyRowHtml();
-      }
+    for (var i = 0; i < sortedList.length; i++) {
+      t1Body += buildJournalRowHtml(sortedList[i]);
+      usedRows += 1;
     }
 
-    var p2RowCount = Math.max(p2Cap, p2Rows.length);
-    var p2Body = '';
-    for (var j = 0; j < p2RowCount; j++) {
-      p2Body += p2Rows[j] ? buildJournalRowHtml(p2Rows[j]) : buildEmptyRowHtml();
+    for (var bIdx = usedRows; bIdx < minRows; bIdx++) {
+      t1Body += buildEmptyRowHtml();
     }
 
     var journalRp = splitRsPaise(sum.journalTotal);
     var grandRp = splitRsPaise(sum.grandTotal);
     var wordsStr = numberToIndianWords(sum.grandTotal);
 
+    t1Body +=
+      '<tr class="ta-total-row">' +
+        '<td colspan="9" class="ta-words-cell">Total (in words):- ( <span class="ta-handwritten">Rupees ' + esc(wordsStr) + '</span> ) only</td>' +
+        '<td class="ta-num-cell ta-handwritten">Rs. ' + esc(journalRp.rs) + '</td>' +
+        '<td class="ta-num-cell ta-handwritten">' + esc(journalRp.p) + '</td>' +
+      '</tr>';
+
     var row30Calc = sum.c30 ? ('Rs. ' + sum.dailyRate + ' &times; 30% &times; ' + sum.c30 + ' = ' + sum.amt30.toFixed(2)) : 'Rs. 0.00';
     var row70Calc = sum.c70 ? ('Rs. ' + sum.dailyRate + ' &times; 70% &times; ' + sum.c70 + ' = ' + sum.amt70.toFixed(2)) : 'Rs. 0.00';
     var row100Calc = sum.c100 ? ('Rs. ' + sum.dailyRate + ' &times; 100% &times; ' + sum.c100 + ' = ' + sum.amt100.toFixed(2)) : 'Rs. 0.00';
 
-    paper.innerHTML =
-      // ---- PAGE 1 ----
-      '<div class="ta-a4-page">' +
-        '<div class="ta-doc-header">' +
-          '<div class="ta-doc-title">' + esc(railway) + '</div>' +
-          '<div class="ta-doc-subtitle">Travelling Allowance Journal</div>' +
-          '<p class="ta-meta-line">Dept. ' + fillSpan(deptRaw, '....................') + ' &nbsp;PF NO. ' + fillSpan(pfNoRaw, '....................') + ' &nbsp;BILL UNIT NO. ' + fillSpan(billUnitRaw, '................') + ' &nbsp;Headquarters- ' + fillSpan(hqRaw, '..........') + '</p>' +
-          '<p class="ta-meta-line">Journal of duties performed by ' + fillSpan(empNameRaw, '............................................') + ' for which allowance for month ' + fillSpan(monthRaw, '..........') + ' year ' + fillSpan(yearRaw, '......') + ' is claimed.</p>' +
-          '<p class="ta-meta-line">Designation ' + fillSpan(desigRaw, '................') + ' &nbsp;Pay ' + fillSpan(payRaw, '............') + ' in Level - ' + fillSpan(levelRaw, '....') + ' of 7th CPC. &nbsp;Date of Appointment ' + fillSpan(doaRaw, '..............') + '</p>' +
-          '<p class="ta-meta-line">Rules by which governed ' + fillSpan(rulesRaw, '........................................') + '</p>' +
-        '</div>' +
-        '<table class="ta-journal-tbl">' +
-          buildJournalTableHeader() +
-          '<tbody>' + p1Body + '</tbody>' +
-        '</table>' +
-        '<div class="ta-pto">PTO...</div>' +
-      '</div>' +
-
-      // ---- PAGE 2 ----
-      '<div class="ta-a4-page ta-page-break">' +
-        '<table class="ta-journal-tbl">' +
-          buildJournalTableHeader() +
-          '<tbody>' +
-            p2Body +
-            '<tr class="ta-total-row">' +
-              '<td colspan="9" class="ta-words-cell">Total (in words):- ( <span class="ta-handwritten">Rupees ' + esc(wordsStr) + '</span> ) only</td>' +
-              '<td class="ta-num-cell ta-handwritten">Rs. ' + esc(journalRp.rs) + '</td>' +
-              '<td class="ta-num-cell ta-handwritten">' + esc(journalRp.p) + '</td>' +
-            '</tr>' +
-          '</tbody>' +
-        '</table>' +
-
+    var summaryAndCertHtml =
+      '<div class="ta-summary-keep">' +
         '<div class="ta-summary-heading">Summary</div>' +
         '<table class="ta-summary-tbl">' +
           '<thead>' +
@@ -1484,36 +1700,55 @@
             '</tr>' +
           '</tbody>' +
         '</table>' +
+      '</div>' +
 
-        '<div class="ta-cert-block">' +
-          '<p><strong>It is certified that-</strong></p>' +
-          '<ol>' +
-            '<li>The T.A claimed by me has not been claimed before and will not be claimed hereafter.</li>' +
-            '<li>Conveyance charges claimed have actually been spent by me and according to local municipal rates.</li>' +
-            '<li>Cheapest mode of conveyance was utilized.</li>' +
-            '<li>The journey performed by road for which conveyance has been claimed was over 1.6 km.</li>' +
-          '</ol>' +
-          '<div class="ta-sig-right">' +
-            '<div class="ta-sig-line">..................................................</div>' +
-            '<div>Signature of Officer Claiming T.A.</div>' +
+      '<div class="ta-cert-block">' +
+        '<p><strong>It is certified that-</strong></p>' +
+        '<ol>' +
+          '<li>The T.A claimed by me has not been claimed before and will not be claimed hereafter.</li>' +
+          '<li>Conveyance charges claimed have actually been spent by me and according to local municipal rates.</li>' +
+          '<li>Cheapest mode of conveyance was utilized.</li>' +
+          '<li>The journey performed by road for which conveyance has been claimed was over 1.6 km.</li>' +
+        '</ol>' +
+        '<div class="ta-sig-right">' +
+          '<div class="ta-sig-line">..................................................</div>' +
+          '<div>Signature of Officer Claiming T.A.</div>' +
+        '</div>' +
+        '<p class="ta-duty-cert">' +
+          'I hereby certify that Sh. ' + fillSpan(empNameRaw, '............................................') + ' was absent on duty from his head ' +
+          'quarter station during the period charged for in the bill on Railway business and that the officer performed the ' +
+          'journey by <span class="ta-handwritten">' + esc(mode) + '</span> and was allowed/not allowed free Pass of locomotion at the expense of ' +
+          'Government local fund of Indian State.' +
+        '</p>' +
+        '<div class="ta-bottom-sigs">' +
+          '<div>' +
+            '<div>Countersigned</div>' +
+            '<div style="margin-top:38pt;">Controlling Officer</div>' +
           '</div>' +
-          '<p class="ta-duty-cert">' +
-            'I hereby certify that Sh. ' + fillSpan(empNameRaw, '............................................') + ' was absent on duty from his head ' +
-            'quarter station during the period charged for in the bill on Railway business and that the officer performed the ' +
-            'journey by <span class="ta-handwritten">' + esc(mode) + '</span> and was allowed/not allowed free Pass of locomotion at the expense of ' +
-            'Government local fund of Indian State.' +
-          '</p>' +
-          '<div class="ta-bottom-sigs">' +
-            '<div>' +
-              '<div>Countersigned</div>' +
-              '<div style="margin-top:38pt;">Controlling Officer</div>' +
-            '</div>' +
-            '<div style="text-align:center;">' +
-              '<div class="ta-sig-line">..................................................</div>' +
-              '<div>Signature of Head of the Office</div>' +
-            '</div>' +
+          '<div style="text-align:center;">' +
+            '<div class="ta-sig-line">..................................................</div>' +
+            '<div>Signature of Head of the Office</div>' +
           '</div>' +
         '</div>' +
+      '</div>';
+
+    paper.innerHTML =
+      '<div class="ta-a4-page ta-flow-doc">' +
+        '<div class="ta-doc-header">' +
+          '<div class="ta-hrms-line">HRMS ID - ' + fillSpan(hrmsRaw, '............') + '</div>' +
+          '<div class="ta-doc-title">' + esc(railway) + '</div>' +
+          '<div class="ta-doc-subtitle">Travelling Allowance Journal</div>' +
+          '<p class="ta-meta-line">Dept. ' + fillSpan(deptRaw, '....................') + ' &nbsp;PF NO. ' + fillSpan(pfNoRaw, '....................') + ' &nbsp;BILL UNIT NO. ' + fillSpan(billUnitRaw, '................') + ' &nbsp;Headquarters- ' + fillSpan(hqRaw, '..........') + '</p>' +
+          '<p class="ta-meta-line">Journal of duties performed by ' + fillSpan(empNameRaw, '............................................') + ' for which allowance for month ' + fillSpan(monthRaw, '..........') + ' year ' + fillSpan(yearRaw, '......') + ' is claimed.</p>' +
+          '<p class="ta-meta-line">Designation ' + fillSpan(desigRaw, '................') + ' &nbsp;Pay ' + fillSpan(payRaw, '............') + ' in Level - ' + fillSpan(levelRaw, '....') + ' of 7th CPC. &nbsp;Date of Appointment ' + fillSpan(doaRaw, '..............') + '</p>' +
+          '<p class="ta-meta-line">Rules by which governed ' + fillSpan(rulesRaw, '........................................') + '</p>' +
+        '</div>' +
+        '<table class="ta-journal-tbl">' +
+          buildJournalTableHeader() +
+          '<tbody>' + t1Body + '</tbody>' +
+        '</table>' +
+        summaryAndCertHtml +
+        '<div class="ta-pto-footer">PTO...</div>' +
       '</div>';
   }
 
@@ -1602,12 +1837,14 @@
 
     var paperHtml = $('taPaperPreview').innerHTML;
     var printCss =
-      '@page { size: A4 portrait; margin: 12.7mm 9mm 12.7mm 12.7mm; }' +
+      '@page { size: A4 portrait; margin: 12mm 9mm 14mm 12.7mm; @bottom-right { content: "PTO..."; font-family: "Times New Roman", Times, serif; font-size: 9pt; } }' +
+      '@page :nth(2) { @bottom-right { content: ""; } }' +
+      '@page :nth(3) { @bottom-right { content: ""; } }' +
       '* { box-sizing: border-box; }' +
       'body { margin: 0; padding: 0; background: #fff; color: #000; font-family: "Times New Roman", Times, serif; font-size: 10.5pt; line-height: 1.3; -webkit-print-color-adjust: exact; print-color-adjust: exact; }' +
-      '.ta-a4-page { width: 100%; background: #fff; color: #000; }' +
-      '.ta-page-break { page-break-before: always; break-before: page; }' +
+      '.ta-a4-page { width: 100%; background: #fff; color: #000; position: relative; }' +
       '.ta-doc-header { margin-bottom: 8pt; }' +
+      '.ta-hrms-line { text-align: right; font-size: 10pt; font-weight: 700; margin-bottom: 2pt; }' +
       '.ta-doc-title { text-align: center; font-size: 13pt; font-weight: 700; }' +
       '.ta-doc-subtitle { text-align: center; font-size: 11.5pt; font-weight: 700; margin-bottom: 6pt; }' +
       '.ta-meta-line { margin: 3pt 0; font-size: 10.5pt; }' +
@@ -1620,25 +1857,28 @@
       'table.ta-journal-tbl td.ta-handwritten.ta-rate-formula-cell { font-size: 10pt; line-height: 1.05; }' +
       'table.ta-summary-tbl td.ta-handwritten { font-size: 11.5pt; }' +
       'table.ta-journal-tbl, table.ta-summary-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 9pt; }' +
-      'table.ta-journal-tbl th, table.ta-journal-tbl td, table.ta-summary-tbl th, table.ta-summary-tbl td { border: 0.75pt solid #000; padding: 2.5pt 3pt; text-align: center; vertical-align: middle; word-wrap: break-word; }' +
-      'table.ta-journal-tbl td { height: 21.5pt; }' +
-      'table.ta-journal-tbl td.ta-cont-merged-cell { text-align: left !important; padding: 4pt 6pt 4pt 14pt !important; }' +
+      'table.ta-journal-tbl thead { display: table-header-group; }' +
+      'table.ta-journal-tbl tr { page-break-inside: avoid; break-inside: avoid; }' +
+      'table.ta-journal-tbl th, table.ta-journal-tbl td, table.ta-summary-tbl th, table.ta-summary-tbl td { border: 0.75pt solid #000; padding: 2pt 3pt; text-align: center; vertical-align: middle; word-wrap: break-word; }' +
+      'table.ta-journal-tbl td { height: 18pt; }' +
+      'table.ta-journal-tbl td.ta-cont-merged-cell { text-align: left !important; padding: 3pt 6pt 3pt 14pt !important; }' +
       'table.ta-journal-tbl td.ta-date-cell { font-size: 8.2pt; line-height: 1.15; }' +
-      'table.ta-journal-tbl td.ta-obj-cell { text-align: left; font-size: 8.5pt; }' +
-      'table.ta-journal-tbl td.ta-rate-formula-cell { text-align: right; font-size: 7.8pt; line-height: 1.15; }' +
+      'table.ta-journal-tbl td.ta-obj-cell { text-align: left; font-size: 8.4pt; }' +
+      'table.ta-journal-tbl td.ta-rate-formula-cell { text-align: right; font-size: 7.6pt; line-height: 1.15; }' +
       'table.ta-journal-tbl td.ta-num-cell { text-align: right; }' +
       'table.ta-journal-tbl tr.ta-total-row td.ta-words-cell { text-align: left; font-size: 9.5pt; padding-left: 5pt; }' +
-      '.ta-pto { text-align: right; font-size: 9pt; margin-top: 3pt; }' +
-      '.ta-summary-heading { text-align: center; font-weight: 700; font-size: 10.5pt; margin: 10pt 0 3pt; }' +
+      '.ta-summary-keep { page-break-inside: avoid; break-inside: avoid; margin-top: 8pt; }' +
+      '.ta-summary-heading { text-align: center; font-weight: 700; font-size: 10.5pt; margin: 4pt 0 3pt; }' +
       'table.ta-summary-tbl td, table.ta-summary-tbl th { height: 15pt; font-size: 9.5pt; }' +
-      '.ta-cert-block { margin-top: 10pt; font-size: 10pt; line-height: 1.38; }' +
+      '.ta-cert-block { margin-top: 9pt; font-size: 9.8pt; line-height: 1.35; page-break-inside: avoid; break-inside: avoid; }' +
       '.ta-cert-block p { margin: 4pt 0; }' +
       '.ta-cert-block ol { margin: 4pt 0 8pt; padding-left: 18pt; }' +
       '.ta-cert-block li { margin-bottom: 2pt; }' +
-      '.ta-sig-right { text-align: right; margin: 18pt 0 12pt; }' +
+      '.ta-sig-right { text-align: right; margin: 14pt 0 10pt; }' +
       '.ta-sig-line { letter-spacing: 0.5pt; }' +
       '.ta-duty-cert { text-align: justify; margin: 8pt 0; }' +
-      '.ta-bottom-sigs { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 16pt; }';
+      '.ta-bottom-sigs { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 14pt; }' +
+      '.ta-pto-footer { display: none; }';
 
     try {
       printWin.document.open();
@@ -1686,6 +1926,7 @@
 
   // ---- Initialize ----
   loadEmployeeDetails();
+  applyDateLimits();
   resetEntryForm('travel');
   renderAll();
 })();

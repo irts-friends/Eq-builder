@@ -204,6 +204,9 @@
           <div class="field"><label for="taPfNo">PF No. / Employee ID</label>
             <input id="taPfNo" class="mono" inputmode="numeric" placeholder="0642980xxxx" value="0642980xxxx" autocomplete="off">
           </div>
+          <div class="field"><label for="taHrmsId">HRMS ID</label>
+            <input id="taHrmsId" class="mono" placeholder="e.g. ABCD1234" autocomplete="off">
+          </div>
           <div class="field"><label for="taBillUnit">Bill Unit No.</label>
             <input id="taBillUnit" class="mono" value="0306-013" placeholder="0306-013" autocomplete="off">
           </div>
@@ -283,6 +286,8 @@
           </button>
         </div>
 
+        <p class="hint" id="taDateHint">Select the month and year in Employee Details to limit dates to that month.</p>
+
         <div class="ta-form-box" id="taEntryFormBox">
           <div class="ta-subtabs" role="tablist" aria-label="Entry type">
             <button type="button" id="taSubTabTravel" role="tab" aria-selected="true">Travel Entry</button>
@@ -327,7 +332,7 @@
                 <option value="100" selected>100% per day</option>
                 <option value="70">70% per day</option>
                 <option value="30">30% per day</option>
-                <option value="0">0% (Travel / Nil)</option>
+                <option value="0">0% (TA not applicable)</option>
               </select>
             </div>
             <div class="field"><label for="taJRate">Rate / Total amount</label>
@@ -354,13 +359,13 @@
                 <option value="100" selected>100% per day</option>
                 <option value="70">70% per day</option>
                 <option value="30">30% per day</option>
-                <option value="hq">At Headquarters</option>
+                <option value="hq">At HQ/ On Leave</option>
               </select>
             </div>
             <div class="field"><label for="taNTRate">Rate / Total amount</label>
               <input id="taNTRate" class="mono" readonly tabindex="-1" placeholder="Auto calculated" autocomplete="off">
             </div>
-            <div class="field wide"><label for="taNTObject">Object of Journey</label>
+            <div class="field wide"><label for="taNTObject" id="taNTObjectLabel">Object of Journey</label>
               <input id="taNTObject" placeholder="e.g. OJT at New Delhi" autocomplete="off">
             </div>
           </div>
