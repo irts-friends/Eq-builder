@@ -1,6 +1,6 @@
 (function () {
-  var WORKER_ROUTE_URL = "https://YOUR_WORKER_URL.workers.dev";
-  var CACHE_DAYS = 30;
+  var WORKER_ROUTE_URL = "https://ir-train-route-proxy.giveitback21.workers.dev";
+  var CACHE_DAYS = 90;
   var TIMEOUT_MS = 20000;
 
   var routeSection = document.getElementById("trainRouteSection");
