@@ -712,6 +712,47 @@
 
   $('taJFromDate').addEventListener('change', function () { onDateFieldChange(this, autoFillTravelDays); });
   $('taJToDate').addEventListener('change', function () { onDateFieldChange(this, autoFillTravelDays); });
+
+  if ($('taJTrain')) {
+    $('taJTrain').addEventListener('input', function () {
+      scheduleTrainLookup(this.value);
+    });
+    $('taJTrain').addEventListener('change', function () {
+      triggerFiveDigitTrainLookup(this.value);
+    });
+    $('taJTrain').addEventListener('blur', function () {
+      triggerFiveDigitTrainLookup(this.value);
+    });
+  }
+
+  if ($('taJFromSelect')) {
+    $('taJFromSelect').addEventListener('change', function () {
+      if ($('taJFrom')) {
+        $('taJFrom').value = this.value;
+        setFieldError('taJFrom', !this.value.trim());
+      }
+      syncTimingsFromSelectedStations();
+    });
+  }
+
+  if ($('taJToSelect')) {
+    $('taJToSelect').addEventListener('change', function () {
+      if ($('taJTo')) {
+        $('taJTo').value = this.value;
+        setFieldError('taJTo', !this.value.trim());
+      }
+      syncTimingsFromSelectedStations();
+    });
+  }
+
+  if ($('taJManualStnBtn')) {
+    $('taJManualStnBtn').addEventListener('click', function () {
+      setStationDropdownMode(!routeDropdownMode);
+      if (!routeDropdownMode && $('taJFrom')) {
+        $('taJFrom').focus();
+      }
+    });
+  }
   $('taJDays').addEventListener('input', updateEntryRateBox);
   $('taJSlab').addEventListener('change', updateEntryRateBox);
 
@@ -776,6 +817,11 @@
     $('taJSlab').value = '100';
     $('taJRate').value = '';
     $('taJObject').value = '';
+    setTrainNameDisplay('');
+    activeRouteStops = [];
+    activeRouteTrainNo = '';
+    setStationDropdownMode(false);
+    setRouteStatus('', '');
 
     // Non-travel defaults
     $('taNTFromDate').value = '';
@@ -829,6 +875,9 @@
       $('taJDays').value = item.daysCount ? padTwoDigits(item.daysCount) : '01';
       $('taJSlab').value = item.slab !== undefined ? String(item.slab) : '100';
       $('taJObject').value = item.object || '';
+      if (extractFiveDigitTrainNo(item.train || '')) {
+        triggerFiveDigitTrainLookup(item.train || '');
+      }
     }
     updateEntryRateBox();
 
@@ -1630,7 +1679,7 @@
 
     syncContinuationToggleUI();
 
-    var minRows = 15;
+    var minRows = 10;
     var t1Body = '';
     var usedRows = 0;
 
@@ -1923,6 +1972,343 @@
       if (wrap && wrap.classList.contains('needs-fill')) validateCurrentEntryForm(true);
     });
   });
+
+
+  // ---- Cloudflare Worker + RapidAPI 5-Digit Train Route & Station Auto-Fill ----
+  var WORKER_ROUTE_URL = 'https://YOUR_WORKER_URL.workers.dev';
+  var ROUTE_CACHE_PREFIX = 'tr_';
+  var ROUTE_CACHE_TTL_MS = 30 * 86400000; // 30 days
+  var NEGATIVE_CACHE_TTL_MS = 10 * 60000; // 10 min guard against repeated failed lookups while typing
+
+  var activeRouteStops = [];
+  var activeRouteTrainNo = '';
+  var routeDropdownMode = false;
+  var routeFetchTimer = null;
+  var routeAbortController = null;
+  var failedTrainTimestamps = {};
+
+  function extractFiveDigitTrainNo(raw) {
+    var s = String(raw || '').trim();
+    if (!s || /^road$/i.test(s)) return '';
+    var m = s.match(/\b(\d{5})\b/);
+    return m ? m[1] : '';
+  }
+
+  function normalizeTimeForInput(rawTime) {
+    var s = String(rawTime || '').trim();
+    if (!s || s === '--' || s === '-' || /^source$/i.test(s) || /^dest/i.test(s)) return '';
+    var m = s.match(/^(\d{1,2})[:.](\d{2})(?::\d{2})?$/);
+    if (!m) return '';
+    var hh = parseInt(m[1], 10);
+    var mm = parseInt(m[2], 10);
+    if (isNaN(hh) || isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+    return ('0' + hh).slice(-2) + ':' + ('0' + mm).slice(-2);
+  }
+
+  function isStoppageStation(st) {
+    if (!st || typeof st !== 'object') return false;
+    if (st.isHalt === false || st.halt === false || st.stoppage === false) return false;
+    var haltStr = String(st.haltMinutes || st.halt_time || st.halt || '').trim().toLowerCase();
+    if (haltStr === '0' || haltStr === '00' || haltStr === '0 min' || haltStr === 'pass' || haltStr === 'non-stop') {
+      // Allow source/destination even if halt time is 0/empty
+      var hasArr = !!normalizeTimeForInput(st.arrival || st.sta || st.arr || st.arrivalTime || st.arrival_time || '');
+      var hasDep = !!normalizeTimeForInput(st.departure || st.std || st.dep || st.departureTime || st.departure_time || '');
+      return hasArr || hasDep;
+    }
+    return true;
+  }
+
+  function normalizeTrainRoutePayload(payload, trainNo) {
+    if (!payload || typeof payload !== 'object') return null;
+    var root = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+    var rawStops =
+      (Array.isArray(root.route) && root.route) ||
+      (Array.isArray(root.schedule) && root.schedule) ||
+      (Array.isArray(root.stops) && root.stops) ||
+      (root.train && Array.isArray(root.train.route) && root.train.route) ||
+      [];
+
+    var stops = rawStops
+      .filter(isStoppageStation)
+      .map(function (st, idx) {
+        var stObj = st.station && typeof st.station === 'object' ? st.station : st;
+        var code = String(
+          st.stationCode || st.station_code || st.code || stObj.code || stObj.stationCode || ''
+        ).trim().toUpperCase();
+        var name = String(
+          st.stationName || st.station_name || st.name || stObj.name || stObj.stationName || ''
+        ).trim();
+        var arrRaw = st.arrival || st.sta || st.arr || st.arrivalTime || st.arrival_time || '';
+        var depRaw = st.departure || st.std || st.dep || st.departureTime || st.departure_time || '';
+        if (!code && !name) return null;
+        return {
+          seq: typeof st.sequence === 'number' ? st.sequence : (idx + 1),
+          stationCode: code || name.toUpperCase(),
+          stationName: name || code,
+          arrival: normalizeTimeForInput(arrRaw),
+          departure: normalizeTimeForInput(depRaw)
+        };
+      })
+      .filter(Boolean);
+
+    var tObj = root.train && typeof root.train === 'object' ? root.train : root;
+    var tName = String(
+      tObj.trainName || tObj.train_name || tObj.name || root.trainName || root.train_name || ''
+    ).trim();
+
+    return {
+      trainNo: String(trainNo),
+      trainName: tName,
+      stops: stops
+    };
+  }
+
+  function setTrainNameDisplay(trainName) {
+    var lbl = $('taJTrainNameLabel');
+    if (!lbl) return;
+    var clean = String(trainName || '').trim();
+    if (!clean) {
+      lbl.textContent = '';
+      lbl.hidden = true;
+      return;
+    }
+    lbl.textContent = clean;
+    lbl.hidden = false;
+  }
+
+  function readRouteLocalCache(trainNo) {
+    try {
+      var raw = window.localStorage.getItem(ROUTE_CACHE_PREFIX + trainNo);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data) return null;
+      if (Date.now() - parsed.savedAt > ROUTE_CACHE_TTL_MS) {
+        window.localStorage.removeItem(ROUTE_CACHE_PREFIX + trainNo);
+        return null;
+      }
+      return parsed.data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeRouteLocalCache(trainNo, data) {
+    try {
+      window.localStorage.setItem(
+        ROUTE_CACHE_PREFIX + trainNo,
+        JSON.stringify({ savedAt: Date.now(), data: data })
+      );
+    } catch (e) {}
+  }
+
+  function setRouteStatus(text, kind) {
+    var bar = $('taJTrainRouteBar');
+    var chip = $('taJTrainRouteChip');
+    var manualBtn = $('taJManualStnBtn');
+    if (!bar || !chip) return;
+    if (!text) {
+      bar.hidden = true;
+      if (manualBtn) manualBtn.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    chip.textContent = text;
+    chip.className = 'chip' + (kind ? (' ' + kind) : '');
+    if (manualBtn) {
+      manualBtn.hidden = !routeDropdownMode;
+    }
+  }
+
+  function setStationDropdownMode(enabled) {
+    routeDropdownMode = !!enabled;
+    var fromInp = $('taJFrom');
+    var toInp = $('taJTo');
+    var fromSel = $('taJFromSelect');
+    var toSel = $('taJToSelect');
+    var manualBtn = $('taJManualStnBtn');
+
+    if (fromSel && toSel && fromInp && toInp) {
+      fromSel.hidden = !routeDropdownMode;
+      toSel.hidden = !routeDropdownMode;
+      fromInp.hidden = routeDropdownMode;
+      toInp.hidden = routeDropdownMode;
+    }
+    if (manualBtn) {
+      manualBtn.hidden = !routeDropdownMode;
+      manualBtn.textContent = routeDropdownMode ? 'Type manually' : 'Use route list';
+    }
+  }
+
+  function populateStationDropdowns(routeData) {
+    var fromSel = $('taJFromSelect');
+    var toSel = $('taJToSelect');
+    var fromInp = $('taJFrom');
+    var toInp = $('taJTo');
+    if (!fromSel || !toSel || !fromInp || !toInp) return;
+
+    activeRouteStops = (routeData && Array.isArray(routeData.stops)) ? routeData.stops : [];
+    activeRouteTrainNo = (routeData && routeData.trainNo) || '';
+
+    if (!activeRouteStops.length) {
+      setStationDropdownMode(false);
+      return;
+    }
+
+    var optsHtml = '<option value="">Select station</option>' + activeRouteStops.map(function (st, idx) {
+      var label = st.stationCode + (st.stationName && st.stationName !== st.stationCode ? (' - ' + st.stationName) : '');
+      return '<option value="' + esc(st.stationCode) + '" data-idx="' + idx + '">' + esc(label) + '</option>';
+    }).join('');
+
+    fromSel.innerHTML = optsHtml;
+    toSel.innerHTML = optsHtml;
+
+    var curFrom = fromInp.value.trim().toUpperCase();
+    var curTo = toInp.value.trim().toUpperCase();
+    if (curFrom) fromSel.value = curFrom;
+    if (curTo) toSel.value = curTo;
+
+    setStationDropdownMode(true);
+  }
+
+  function findStopByCode(code) {
+    var upper = String(code || '').trim().toUpperCase();
+    if (!upper || !activeRouteStops.length) return null;
+    for (var i = 0; i < activeRouteStops.length; i++) {
+      if (activeRouteStops[i].stationCode === upper) return activeRouteStops[i];
+    }
+    return null;
+  }
+
+  function syncTimingsFromSelectedStations() {
+    var fromInp = $('taJFrom');
+    var toInp = $('taJTo');
+    var leftInp = $('taJLeft');
+    var arrInp = $('taJArr');
+
+    if (fromInp && leftInp) {
+      var stFrom = findStopByCode(fromInp.value);
+      if (stFrom && stFrom.departure) {
+        leftInp.value = stFrom.departure;
+        setFieldError('taJLeft', false);
+      }
+    }
+    if (toInp && arrInp) {
+      var stTo = findStopByCode(toInp.value);
+      if (stTo && stTo.arrival) {
+        arrInp.value = stTo.arrival;
+        setFieldError('taJArr', false);
+      }
+    }
+  }
+
+  function applyNormalizedRouteToForm(routeData, sourceLabel) {
+    if (!routeData || !Array.isArray(routeData.stops) || !routeData.stops.length) {
+      setTrainNameDisplay('');
+      setStationDropdownMode(false);
+      setRouteStatus('No stoppage stations returned for train ' + (routeData && routeData.trainNo ? routeData.trainNo : ''), 'warn');
+      return;
+    }
+
+    setTrainNameDisplay(routeData.trainName || '');
+    populateStationDropdowns(routeData);
+    syncTimingsFromSelectedStations();
+    setRouteStatus(
+      routeData.stops.length + ' halting stations' + (sourceLabel ? ' (' + sourceLabel + ')' : ''),
+      'ok'
+    );
+  }
+
+  async function triggerFiveDigitTrainLookup(rawVal) {
+    var trainNo = extractFiveDigitTrainNo(rawVal);
+    if (!trainNo) {
+      if (activeRouteTrainNo) {
+        activeRouteTrainNo = '';
+        activeRouteStops = [];
+      }
+      setTrainNameDisplay('');
+      setStationDropdownMode(false);
+      setRouteStatus('', '');
+      return;
+    }
+
+    if (activeRouteTrainNo === trainNo && activeRouteStops.length) {
+      return;
+    }
+
+    // Layer 1: localStorage (0 ms, 0 API calls)
+    var cached = readRouteLocalCache(trainNo);
+    if (cached) {
+      applyNormalizedRouteToForm(cached, 'cached');
+      return;
+    }
+
+    // Cooldown guard so a failed 5-digit number isn't re-fetched repeatedly during edits
+    if (failedTrainTimestamps[trainNo] && (Date.now() - failedTrainTimestamps[trainNo] < NEGATIVE_CACHE_TTL_MS)) {
+      return;
+    }
+
+    if (!WORKER_ROUTE_URL || WORKER_ROUTE_URL.indexOf('YOUR_WORKER_URL') !== -1) {
+      setStationDropdownMode(false);
+      setRouteStatus('Configure WORKER_ROUTE_URL to load train stops.', 'warn');
+      return;
+    }
+
+    // Layer 2: Cloudflare Worker proxy -> RapidAPI (cached on Cloudflare edge)
+    if (routeAbortController) {
+      try { routeAbortController.abort(); } catch (e) {}
+    }
+    routeAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+    setRouteStatus('Loading stops for ' + trainNo + '…', '');
+
+    try {
+      var endpoint = WORKER_ROUTE_URL.replace(/\/+$/, '') + '?train=' + encodeURIComponent(trainNo);
+      var fetchOpts = routeAbortController ? { signal: routeAbortController.signal } : {};
+      var resp = await fetch(endpoint, fetchOpts);
+      if (!resp.ok) {
+        throw new Error('HTTP ' + resp.status);
+      }
+      var json = await resp.json();
+      var normalized = normalizeTrainRoutePayload(json, trainNo);
+      if (!normalized || !normalized.stops.length) {
+        failedTrainTimestamps[trainNo] = Date.now();
+        setTrainNameDisplay('');
+        setStationDropdownMode(false);
+        setRouteStatus('No route found for ' + trainNo + '. Enter stations manually.', 'warn');
+        return;
+      }
+      delete failedTrainTimestamps[trainNo];
+      writeRouteLocalCache(trainNo, normalized);
+      applyNormalizedRouteToForm(normalized, 'live');
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      failedTrainTimestamps[trainNo] = Date.now();
+      setTrainNameDisplay('');
+      setStationDropdownMode(false);
+      setRouteStatus('Route lookup unavailable for ' + trainNo + '. Enter stations manually.', 'warn');
+    }
+  }
+
+  function scheduleTrainLookup(rawVal) {
+    if (routeFetchTimer) {
+      clearTimeout(routeFetchTimer);
+      routeFetchTimer = null;
+    }
+    var trainNo = extractFiveDigitTrainNo(rawVal);
+    if (!trainNo) {
+      triggerFiveDigitTrainLookup('');
+      return;
+    }
+    // Instant 0ms fill when cached in localStorage
+    if (readRouteLocalCache(trainNo)) {
+      triggerFiveDigitTrainLookup(rawVal);
+      return;
+    }
+    // Auto-trigger while typing a 5-digit number after a short debounce to avoid extra requests
+    routeFetchTimer = setTimeout(function () {
+      triggerFiveDigitTrainLookup(rawVal);
+    }, 450);
+  }
 
   // ---- Initialize ----
   loadEmployeeDetails();

@@ -308,18 +308,35 @@
             </div>
             <div class="field"><label for="taJTrain">Train No./ Mode</label>
               <input id="taJTrain" class="mono" placeholder="e.g. 12230 / Road" autocomplete="off">
+              <div class="hint ta-train-name-hint" id="taJTrainNameLabel" hidden></div>
+              <div class="ta-route-bar" id="taJTrainRouteBar" hidden>
+                <span class="chip" id="taJTrainRouteChip"></span>
+                <button type="button" class="linkbtn" id="taJManualStnBtn" hidden>Type manually</button>
+              </div>
+            </div>
+            <div class="field" id="taJFromWrap">
+              <label for="taJFrom">Station From</label>
+              <div class="ta-stn-control" id="taJFromControl">
+                <input id="taJFrom" class="mono" placeholder="e.g. LKO" autocomplete="off">
+                <select id="taJFromSelect" class="mono" hidden aria-label="Select Station From">
+                  <option value="">Select station</option>
+                </select>
+              </div>
+            </div>
+            <div class="field" id="taJToWrap">
+              <label for="taJTo">Station To</label>
+              <div class="ta-stn-control" id="taJToControl">
+                <input id="taJTo" class="mono" placeholder="e.g. NDLS" autocomplete="off">
+                <select id="taJToSelect" class="mono" hidden aria-label="Select Station To">
+                  <option value="">Select station</option>
+                </select>
+              </div>
             </div>
             <div class="field"><label for="taJLeft">Departure Time</label>
               <input type="time" id="taJLeft" class="mono">
             </div>
             <div class="field"><label for="taJArr">Arrival Time</label>
               <input type="time" id="taJArr" class="mono">
-            </div>
-            <div class="field"><label for="taJFrom">Station From</label>
-              <input id="taJFrom" class="mono" placeholder="e.g. LKO" autocomplete="off">
-            </div>
-            <div class="field"><label for="taJTo">Station To</label>
-              <input id="taJTo" class="mono" placeholder="e.g. NDLS" autocomplete="off">
             </div>
             <div class="field"><label for="taJKm">Kilometre <span class="muted">(optional)</span></label>
               <input id="taJKm" class="mono" inputmode="numeric" placeholder="e.g. 493" autocomplete="off">

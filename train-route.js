@@ -1,7 +1,6 @@
 (function () {
-  var RAILRADAR_API_KEY = "rg_c3e59866ad0a47e19d7908196f059c7b";
-  var API_BASE = "https://api.railradar.in/v1/trains/";
-  var CACHE_DAYS = 7;
+  var WORKER_ROUTE_URL = "https://YOUR_WORKER_URL.workers.dev";
+  var CACHE_DAYS = 30;
   var TIMEOUT_MS = 20000;
 
   var routeSection = document.getElementById("trainRouteSection");
@@ -350,8 +349,8 @@
       return;
     }
 
-    if (!RAILRADAR_API_KEY) {
-      showNodes(makeMsg("err", "RailRadar API key is not configured (RAILRADAR_API_KEY)."));
+    if (!WORKER_ROUTE_URL || WORKER_ROUTE_URL.indexOf("YOUR_WORKER_URL") !== -1) {
+      showNodes(makeMsg("err", "Worker route URL is not configured (WORKER_ROUTE_URL)."));
       return;
     }
 
@@ -361,7 +360,16 @@
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
 
-    fetchWithFallback(num, controller.signal)
+    var endpoint = WORKER_ROUTE_URL.replace(/\/+$/, "") + "?train=" + encodeURIComponent(num);
+    fetch(endpoint, { signal: controller.signal }).then(function (resp) {
+      return resp.text().then(function (rawText) {
+        var json = null;
+        try {
+          json = JSON.parse(rawText);
+        } catch (parseErr) {}
+        return { status: resp.status, body: json };
+      });
+    })
       .then(function (res) {
         var body = res.body;
         if (res.status === 200 && body && body.success !== false && body.data) {
