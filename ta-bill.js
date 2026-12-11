@@ -1975,9 +1975,9 @@
 
 
   // ---- Cloudflare Worker + RapidAPI 5-Digit Train Route & Station Auto-Fill ----
-  var WORKER_ROUTE_URL = 'https://YOUR_WORKER_URL.workers.dev';
+  var WORKER_ROUTE_URL = 'https://ir-train-route-proxy.giveitback21.workers.dev';
   var ROUTE_CACHE_PREFIX = 'tr_';
-  var ROUTE_CACHE_TTL_MS = 30 * 86400000; // 30 days
+  var ROUTE_CACHE_TTL_MS = 90 * 86400000; // 30 days
   var NEGATIVE_CACHE_TTL_MS = 10 * 60000; // 10 min guard against repeated failed lookups while typing
 
   var activeRouteStops = [];
