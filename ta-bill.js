@@ -1158,21 +1158,29 @@
           };
         });
 
-      rawItems.sort(function (a, b) {
-        if (Math.abs(b.y - a.y) > 2.8) return b.y - a.y;
+      var pageItems = [];
+      var byY = rawItems.slice().sort(function (a, b) {
+        if (Math.abs(a.y - b.y) > 1.5) return a.y - b.y;
         return a.x - b.x;
       });
-
-      var pageItems = [];
-      rawItems.forEach(function (it) {
+      byY.forEach(function (it) {
         var clean = it.str.replace(/\s+/g, ' ').trim();
         if (!clean) return;
-        var prev = pageItems.length ? pageItems[pageItems.length - 1] : null;
-        var prevRight = prev ? (prev.x + prev.w) : 0;
-        var gap = prev ? (it.x - prevRight) : 999;
-
-        if (prev && Math.abs(prev.y - it.y) <= 2.8 && gap >= -4 && gap <= 14) {
-          var needsSpace = gap > 2.2 && !/[-/]$/.test(prev.str) && !/^[-/]/.test(clean);
+        // Only glue together pieces of one text run (same baseline, touching). Items that are
+        // merely close (neighbouring table cells / header labels) must stay separate.
+        var prev = null;
+        for (var k = pageItems.length - 1; k >= 0; k--) {
+          var cand = pageItems[k];
+          if (Math.abs(cand.y - it.y) <= 1.5) {
+            var gapC = it.x - (cand.x + cand.w);
+            if (gapC >= -1.5 && gapC <= 2.5) prev = cand;
+            break;
+          }
+        }
+        if (prev) {
+          var gap = it.x - (prev.x + prev.w);
+          var isDatePart = /^[\d\/\-]+$/.test(prev.str) && /^[\d\/\-]+$/.test(clean);
+          var needsSpace = !isDatePart && gap > 1.2 && !/[-/:]$/.test(prev.str) && !/^[-/:]/.test(clean);
           prev.str = prev.str + (needsSpace ? ' ' : '') + clean;
           prev.w = Math.max(prev.w, (it.x + it.w) - prev.x);
         } else {
@@ -1189,12 +1197,12 @@
       allItems = allItems.concat(pageItems);
 
       var sorted = pageItems.slice().sort(function (a, b) {
-        if (Math.abs(b.y - a.y) > 4) return b.y - a.y;
+        if (Math.abs(a.y - b.y) > 4.5) return a.y - b.y;
         return a.x - b.x;
       });
       var out = [], lastY = null;
       sorted.forEach(function (it) {
-        if (lastY !== null && Math.abs(it.y - lastY) > 4) out.push('\n');
+        if (lastY !== null && Math.abs(it.y - lastY) > 4.5) out.push('\n');
         else if (out.length && out[out.length - 1] !== '\n') out.push(' ');
         out.push(it.str);
         lastY = it.y;
@@ -1221,115 +1229,227 @@
       syncContinuationToggleUI();
     }
 
+    if (/in\s+continuation\s+of\s+the\s+TA\s+Bill/i.test(fullText)) {
+      continuationEnabled = true;
+      syncContinuationToggleUI();
+    }
+
     var pdfDailyRate = syncDailyRateFromLevel();
     var rateMatch = fullText.match(/Rs\.?\s*(800|900|1000|1125|1200|1250|1500)\s*[x×*]/i);
     if (rateMatch) pdfDailyRate = parseFloat(rateMatch[1]);
 
-    function colBucket(x) {
-      if (x < 88) return 0;
-      if (x < 132) return 1;
-      if (x < 176) return 2;
-      if (x < 218) return 3;
-      if (x < 258) return 4;
-      if (x < 292) return 5;
-      if (x < 332) return 6;
-      if (x < 366) return 7;
-      if (x < 462) return 8;
-      if (x < 548) return 9;
-      return 10;
+    var extracted = [];
+    var skipped = [];
+
+    // Column geometry of the TA Journal table. Defaults match the layout this app prints on A4;
+    // when the header labels are found on the page the real positions are used instead.
+    var DEFAULT_GEOM = {
+      centers: [60.6, 106, 149.6, 193.5, 234.4, 272.3, 310.1, 348],
+      objStart: 364.5, rsStart: 452.4, pMid: 510.9
+    };
+    var geom = null;
+    var ANCHOR_RE = /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}(?:\-\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})?$/;
+    var END_DATE_RE = /^\-\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/;
+
+    function ctr(it) { return it.x + it.w / 2; }
+
+    function detectGeometry(items) {
+      var fromHdrs = items.filter(function (it) { return /^from$/i.test(it.str); });
+      if (!fromHdrs.length) return null;
+      var fh = fromHdrs.reduce(function (a2, b2) { return b2.v > a2.v ? b2 : a2; });
+      var band = items.filter(function (it) { return it.v >= fh.v - 6 && it.v <= fh.v + 34; });
+      function find(re) { return band.filter(function (it) { return re.test(it.str); }); }
+      function centerOf(list, def) {
+        if (!list.length) return def;
+        var lo = Math.min.apply(null, list.map(function (it) { return it.x; }));
+        var hi = Math.max.apply(null, list.map(function (it) { return it.x + it.w; }));
+        return (lo + hi) / 2;
+      }
+      function rightOf(list, def) {
+        return list.length ? Math.max.apply(null, list.map(function (it) { return it.x + it.w; })) : def;
+      }
+      var d = DEFAULT_GEOM;
+      var toList = find(/^to$/i).filter(function (it) { return Math.abs(it.v - fh.v) < 4; });
+      var rsList = find(/^Rs\.?$/i).filter(function (it) { return Math.abs(it.v - fh.v) < 4; });
+      var pList = find(/^P\.?$/i).filter(function (it) { return Math.abs(it.v - fh.v) < 4; });
+      var objList = find(/^Object/i).concat(find(/^Journey$/i));
+      var dnList = find(/^Day\/?$/i).concat(find(/^Night$/i));
+
+      var centers = [
+        centerOf(find(/^Date$/i), d.centers[0]),
+        centerOf(find(/^Train$/i).concat(find(/^no\.$/i)), d.centers[1]),
+        centerOf(find(/^left$/i), d.centers[2]),
+        centerOf(find(/^arrived$/i), d.centers[3]),
+        centerOf([fh], d.centers[4]),
+        centerOf(toList, d.centers[5]),
+        centerOf(find(/^Kilo-?$/i).concat(find(/^meter$/i)), d.centers[6]),
+        centerOf(dnList, d.centers[7])
+      ];
+      for (var i = 1; i < centers.length; i++) {
+        if (!(centers[i] > centers[i - 1] + 5)) return null;
+      }
+      var objStart = dnList.length ? rightOf(dnList, 360) + 4 : d.objStart;
+      var rsLeft = rsList.length ? Math.min.apply(null, rsList.map(function (it) { return it.x; })) : null;
+      var rsStart = (objList.length && rsLeft != null) ? (rightOf(objList, 430) + rsLeft) / 2 : d.rsStart;
+      var pMid = (rsList.length && pList.length) ? (centerOf(rsList, 481) + centerOf(pList, 541)) / 2 : d.pMid;
+      if (!(objStart > centers[7] && rsStart > objStart + 20 && pMid > rsStart)) return null;
+      return { centers: centers, objStart: objStart, rsStart: rsStart, pMid: pMid };
     }
 
-    var extracted = [];
+    function colOf(it, g) {
+      if (it.x >= g.rsStart) return ctr(it) >= g.pMid ? 10 : 9;
+      if (it.x >= g.objStart) return 8;
+      var cx = ctr(it);
+      for (var c = 0; c < 7; c++) {
+        if (cx < (g.centers[c] + g.centers[c + 1]) / 2) return c;
+      }
+      return 7;
+    }
 
     for (var pg = 1; pg <= pdf.numPages; pg++) {
       var pItems = allItems.filter(function (it) { return it.page === pg; });
       if (!pItems.length) continue;
 
-      var monthHdrItems = pItems.filter(function (it) { return it.x < 88 && /^Month$/i.test(it.str); });
-      var tableTopLimit = monthHdrItems.length
-        ? Math.min.apply(null, monthHdrItems.map(function (m) { return m.y; })) - 14
-        : 635;
-
-      var footerItems = pItems.filter(function (it) {
-        return /Total\s*\(in\s*words\)|^Summary$/i.test(it.str);
-      });
-      var tableBotLimit = footerItems.length
-        ? Math.max.apply(null, footerItems.map(function (f) { return f.y; })) + 10
-        : 270;
-
       pItems.forEach(function (it) {
-        if (it.x < 88) {
+        if (it.x < 130) {
           it.str = it.str.replace(/\s*([\/\-])\s*/g, '$1').trim();
         }
       });
 
       var anchors = pItems.filter(function (it) {
-        return it.x < 88 &&
-               it.y < tableTopLimit &&
-               it.y > tableBotLimit &&
-               !/in\s+continuation/i.test(it.str) &&
-               /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/.test(it.str);
+        return it.x < 130 && !/in\s+continuation/i.test(it.str) && ANCHOR_RE.test(it.str);
       });
-      anchors.sort(function (a, b) { return b.y - a.y; });
+      if (!anchors.length) continue;
 
-      for (var idx = 0; idx < anchors.length; idx++) {
-        var anc = anchors[idx];
-        var nextAncY = (idx + 1 < anchors.length) ? anchors[idx + 1].y : null;
+      // PDF user space normally has y growing upwards; "v" is always "up is larger".
+      var totalWordItem = pItems.find(function (it) { return /Total\s*\(in\s*words\)/i.test(it.str); });
+      var yIncreasesDown = totalWordItem ? (totalWordItem.y > anchors[0].y) : false; // continuation pages have no Total row; pdf.js space is y-up
+      pItems.forEach(function (it) { it.v = yIncreasesDown ? -it.y : it.y; });
 
-        // Check if a trailing "-DD/MM/YY" end-date sits just below anc.y before nextAncY
-        var endDateItem = null;
-        pItems.forEach(function (it) {
-          if (it.x < 88 && /^\-\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}$/.test(it.str)) {
-            if (it.y < anc.y && it.y > (anc.y - 22) && (nextAncY === null || it.y > nextAncY)) {
-              endDateItem = it;
-            }
-          }
+      var pageGeom = detectGeometry(pItems);
+      if (pageGeom) geom = pageGeom;
+      var g = geom || DEFAULT_GEOM;
+
+      var fromHdr = pItems.filter(function (it) { return /^from$/i.test(it.str); })
+        .reduce(function (best, it) { return (!best || it.v > best.v) ? it : best; }, null);
+      var topV = (pageGeom && fromHdr) ? fromHdr.v - 8 : Infinity;
+      var bottomV = totalWordItem ? totalWordItem.v + 9 : -Infinity;
+
+      var rows = anchors.slice().sort(function (a1, b1) { return b1.v - a1.v; })
+        .map(function (a1) { return { anc: a1, end: null, cv: a1.v, cols: ['', '', '', '', '', '', '', '', '', '', ''], objLines: [] }; });
+
+      pItems.filter(function (it) { return it.x < 130 && END_DATE_RE.test(it.str); })
+        .sort(function (a1, b1) { return b1.v - a1.v; })
+        .forEach(function (e) {
+          var best = null;
+          rows.forEach(function (r) {
+            var d = r.anc.v - e.v;
+            if (d > 0 && d < 20 && (!best || d < best.d)) best = { r: r, d: d };
+          });
+          if (best && !best.r.end) best.r.end = e;
         });
+      rows.forEach(function (r) { r.cv = r.end ? (r.anc.v + r.end.v) / 2 : r.anc.v; });
 
-        var bandTop = anc.y + 11;
-        var bandBot = endDateItem
-          ? (endDateItem.y - 6)
-          : (nextAncY !== null ? (nextAncY + 11) : tableBotLimit);
-        if (nextAncY !== null && bandBot < nextAncY + 11) {
-          bandBot = nextAncY + 11;
+      // The "In continuation of ..." banner can be split into several fragments by the PDF
+      // reader, so drop every item that sits on the same line as any part of it.
+      var contLines = pItems.filter(function (it) { return /continuation/i.test(it.str); })
+        .map(function (it) { return it.v; });
+      var body = pItems.filter(function (it) {
+        if (/in\s+continuation/i.test(it.str)) return false;
+        if (/Total\s*\(in\s*words\)|^Summary$/i.test(it.str)) return false;
+        for (var cl = 0; cl < contLines.length; cl++) {
+          if (Math.abs(it.v - contLines[cl]) <= 3) return false;
         }
+        return it.v > bottomV && it.v < topV;
+      });
+      body.forEach(function (it) { it.col = colOf(it, g); });
+      // Date column holds dates only; anything else there is stray text from a neighbouring line.
+      body = body.filter(function (it) {
+        return it.col !== 0 || /^-?\d{1,2}[\/\-]\d{1,2}([\/\-]\d{2,4})?/.test(it.str);
+      });
 
-        var rowItems = pItems.filter(function (it) {
-          if (it.y >= tableTopLimit || it.y <= tableBotLimit) return false;
-          if (/in\s+continuation/i.test(it.str)) return false;
-          return it.y <= bandTop && it.y >= bandBot;
+      // Every row prints its No. Of Days on a single line in the vertical middle of the row,
+      // which gives a much more accurate row centre than the (one or two line) date cell.
+      var dnItems = body.filter(function (it) { return it.col === 7; });
+      rows.forEach(function (r) {
+        var near = null;
+        dnItems.forEach(function (it) {
+          var d = Math.abs(it.v - r.cv);
+          if (d < 12 && (!near || d < Math.abs(near.v - r.cv))) near = it;
         });
+        if (near) r.cv = near.v;
+      });
+      rows.sort(function (a1, b1) { return b1.v === undefined ? 0 : b1.cv - a1.cv; });
 
-        if (endDateItem && rowItems.indexOf(endDateItem) === -1) {
-          rowItems.push(endDateItem);
+      function nearestRow(it) {
+        var best = rows[0], bd = Infinity;
+        rows.forEach(function (r) {
+          var d = Math.abs(it.v - r.cv);
+          if (d < bd) { bd = d; best = r; }
+        });
+        return best;
+      }
+
+      // Object text can span many lines and spill far above/below the row centre, so a plain
+      // "nearest row" test mis-assigns it. Split on the biggest vertical gap between two rows.
+      var objLines = body.filter(function (it) { return it.col === 8; }).sort(function (a1, b1) { return b1.v - a1.v; });
+      var between = rows.map(function () { return []; });
+      objLines.forEach(function (it) {
+        for (var ri = 0; ri < rows.length; ri++) {
+          if (Math.abs(it.v - rows[ri].cv) <= 1.5) { rows[ri].objLines.push(it); return; }
         }
+        if (it.v > rows[0].cv) { rows[0].objLines.push(it); return; }
+        if (it.v < rows[rows.length - 1].cv) { rows[rows.length - 1].objLines.push(it); return; }
+        for (ri = 0; ri < rows.length - 1; ri++) {
+          if (it.v < rows[ri].cv && it.v > rows[ri + 1].cv) { between[ri].push(it); return; }
+        }
+      });
+      between.forEach(function (list, ri) {
+        if (!list.length) return;
+        var seq = [rows[ri].cv].concat(list.map(function (it) { return it.v; }), [rows[ri + 1].cv]);
+        var bestK = 0, bestGap = -1;
+        for (var k = 0; k < seq.length - 1; k++) {
+          var gp = seq[k] - seq[k + 1];
+          if (gp > bestGap + 0.01) { bestGap = gp; bestK = k; }
+        }
+        list.forEach(function (it, j) {
+          (j + 1 <= bestK ? rows[ri] : rows[ri + 1]).objLines.push(it);
+        });
+      });
 
-        var cols = ['', '', '', '', '', '', '', '', '', '', ''];
-        rowItems.sort(function (a, b) {
-          if (Math.abs(b.y - a.y) > 2.5) return b.y - a.y;
-          return a.x - b.x;
+      body.filter(function (it) { return it.col !== 8; })
+        .sort(function (a1, b1) {
+          if (Math.abs(a1.v - b1.v) > 2.5) return b1.v - a1.v;
+          return a1.x - b1.x;
+        })
+        .forEach(function (it) {
+          var r = nearestRow(it);
+          r.cols[it.col] = (r.cols[it.col] ? r.cols[it.col] + ' ' : '') + it.str;
         });
-        rowItems.forEach(function (it) {
-          var b = colBucket(it.x);
-          cols[b] = (cols[b] ? cols[b] + ' ' : '') + it.str;
-        });
+      rows.forEach(function (r) {
+        r.objLines.sort(function (a1, b1) { return b1.v - a1.v; });
+        r.cols[8] = r.objLines.map(function (it) { return it.str; }).join(' ');
+      });
+
+      rows.sort(function (a1, b1) { return b1.cv - a1.cv; });
+
+      for (var idx = 0; idx < rows.length; idx++) {
+        var cols = rows[idx].cols;
 
         var rawDate = cols[0].replace(/\s+/g, '').trim();
         if (!rawDate) continue;
 
         var isoDate = '';
         var isoToDate = '';
-        var dashMatch = rawDate.match(/^(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})(\-\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})$/);
-        if (dashMatch) {
-          isoDate = parseTaDateToken(dashMatch[1], detectedYear, detectedMonthNum);
-          isoToDate = parseTaDateToken(dashMatch[2].replace(/^\-/, ''), detectedYear, detectedMonthNum);
-        } else {
-          isoDate = parseTaDateToken(rawDate, detectedYear, detectedMonthNum);
+        var dateToks = rawDate.match(/\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}/g) || [];
+        if (dateToks.length) {
+          isoDate = parseTaDateToken(dateToks[0], detectedYear, detectedMonthNum);
+          if (dateToks[1]) isoToDate = parseTaDateToken(dateToks[1], detectedYear, detectedMonthNum);
         }
-        if (!isoDate) continue;
+        if (!isoDate) { skipped.push(rows[idx].anc.str); continue; }
 
-        var hasContent = cols[1] || cols[4] || cols[5] || cols[7] || cols[8] || cols[9];
-        if (!hasContent) continue;
+        var hasContent = cols[1] || cols[2] || cols[3] || cols[4] || cols[5] || cols[7] || cols[8] || cols[9];
+        if (!hasContent) { skipped.push(rows[idx].anc.str); continue; }
 
         var isNonTravel = !cols[1] && !cols[2] && !cols[3] && !cols[4] && !cols[5];
 
@@ -1386,6 +1506,7 @@
       }
     }
 
+    extracted.skipped = skipped;
     return extracted;
   }
 
@@ -1400,13 +1521,19 @@
 
     try {
       var imported = await extractTaEntriesFromPdf(file);
-      if (!imported.length) {
+      if (!imported.length && imported.skipped && imported.skipped.length) {
+        chip.textContent = 'Could not read any rows (dated ' + imported.skipped.join(', ') + ').';
+        chip.className = 'chip warn';
+      } else if (!imported.length) {
         chip.textContent = 'No journey rows found in this PDF. Check that it follows the TA Journal format.';
         chip.className = 'chip warn';
       } else {
         journeys = journeys.concat(imported);
-        chip.textContent = 'Imported ' + imported.length + ' entr' + (imported.length === 1 ? 'y' : 'ies') + ' from ' + file.name;
-        chip.className = 'chip ok';
+        var skippedRows = imported.skipped || [];
+        chip.textContent = 'Imported ' + imported.length + ' entr' + (imported.length === 1 ? 'y' : 'ies') + ' from ' + file.name +
+          (skippedRows.length ? '. Could not read ' + skippedRows.length + ' row' + (skippedRows.length === 1 ? '' : 's') +
+            ' (dated ' + skippedRows.join(', ') + ') — please add ' + (skippedRows.length === 1 ? 'it' : 'them') + ' manually.' : '');
+        chip.className = skippedRows.length ? 'chip warn' : 'chip ok';
         renderAll();
       }
     } catch (err) {
@@ -1977,7 +2104,7 @@
   // ---- Cloudflare Worker + RapidAPI 5-Digit Train Route & Station Auto-Fill ----
   var WORKER_ROUTE_URL = 'https://ir-train-route-proxy.giveitback21.workers.dev';
   var ROUTE_CACHE_PREFIX = 'tr_';
-  var ROUTE_CACHE_TTL_MS = 90 * 86400000; // 30 days
+  var ROUTE_CACHE_TTL_MS = 90 * 86400000; // 90 days
   var NEGATIVE_CACHE_TTL_MS = 10 * 60000; // 10 min guard against repeated failed lookups while typing
 
   var activeRouteStops = [];
