@@ -43,6 +43,7 @@
   ];
 
   var journeys = [];
+  var entryBodyCollapsed = false; // user-driven; only takes effect while at least one entry exists
   var taSignatureUrl = ''; // transparent blue-ink PNG data URL, '' when none
   var editingId = null;
   var activeEntryType = 'travel';
@@ -269,6 +270,23 @@
     try {
       localStorage.setItem(EMP_LOCK_KEY, empLocked ? '1' : '0');
     } catch (e) {}
+    syncCollapsibleSections();
+  }
+
+  // Collapsible cards:
+  //  - Employee details: collapsed only while saved/locked AND free of errors (e.g. month not
+  //    selected keeps it open). While locked with no month yet, the Month dropdown stays usable.
+  //  - Entry form: collapsed after an entry is added, only while at least one entry exists;
+  //    the two tabs read "Add Travel Entry" / "Add Non-Travel Entry" while collapsed.
+  function syncCollapsibleSections() {
+    var empCollapsed = empLocked && validateEmployeeDetails(false).length === 0;
+    if ($('taEmpFields')) $('taEmpFields').hidden = empCollapsed;
+    if ($('taMonth')) $('taMonth').disabled = empLocked && !!$('taMonth').value;
+
+    var entryCollapsed = entryBodyCollapsed && journeys.length > 0;
+    if ($('taEntryBody')) $('taEntryBody').hidden = entryCollapsed;
+    if ($('taSubTabTravel')) $('taSubTabTravel').textContent = entryCollapsed ? 'Add Travel Entry' : 'Travel Entry';
+    if ($('taSubTabNonTravel')) $('taSubTabNonTravel').textContent = entryCollapsed ? 'Add Non-Travel Entry' : 'Non-travel Entry';
   }
 
   function loadEmployeeDetails() {
@@ -653,6 +671,13 @@
   }
 
   // ---- Sub-tabs: Travel Entry vs Non-travel Entry ----
+  // The form below the two tabs collapses after an entry is added/updated and re-opens when
+  // either tab is clicked (or an entry is sent back for editing).
+  function setEntryBodyCollapsed(collapsed) {
+    entryBodyCollapsed = !!collapsed;
+    syncCollapsibleSections();
+  }
+
   function switchEntrySubTab(type) {
     activeEntryType = type === 'nontravel' ? 'nontravel' : 'travel';
     var isTravel = activeEntryType === 'travel';
@@ -671,11 +696,13 @@
   }
 
   $('taSubTabTravel').addEventListener('click', function () {
+    setEntryBodyCollapsed(false);
     if (editingId) resetEntryForm('travel');
     else switchEntrySubTab('travel');
   });
 
   $('taSubTabNonTravel').addEventListener('click', function () {
+    setEntryBodyCollapsed(false);
     if (editingId) resetEntryForm('nontravel');
     else switchEntrySubTab('nontravel');
   });
@@ -841,6 +868,7 @@
   }
 
   function startEditEntry(id) {
+    setEntryBodyCollapsed(false);
     var item = null;
     for (var i = 0; i < journeys.length; i++) {
       if (journeys[i].id === id) { item = journeys[i]; break; }
@@ -1087,6 +1115,7 @@
 
     resetEntryForm(activeEntryType);
     renderAll();
+    setEntryBodyCollapsed(true);
   });
 
   $('taCancelEditBtn').addEventListener('click', function () { resetEntryForm(activeEntryType); });
@@ -1938,6 +1967,7 @@
     renderEntriesList(sorted);
     renderSummaryCards(sum);
     renderPaperPreview(sorted, sum);
+    syncCollapsibleSections();
   }
 
   // ---- Toggle Preview Visibility ----

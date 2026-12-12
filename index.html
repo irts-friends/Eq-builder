@@ -173,6 +173,7 @@
     <div class="stack">
       <section class="card">
         <h2>1 &middot; Employee details</h2>
+        <div id="taEmpFields">
         <div class="grid">
           <div class="field"><label for="taMonth">Month</label>
             <select id="taMonth">
@@ -258,6 +259,7 @@
             <input id="taRules" value="As per Extant Rules" placeholder="As per Extant Rules" autocomplete="off">
           </div>
         </div>
+        </div>
         <div class="actions">
           <button type="button" class="btn" id="taSaveEmpBtn">Save Employee Details</button>
           <button type="button" class="btn alt" id="taEditEmpBtn" hidden>Edit Employee Details</button>
@@ -292,6 +294,7 @@
             <button type="button" id="taSubTabTravel" role="tab" aria-selected="true">Travel Entry</button>
             <button type="button" id="taSubTabNonTravel" role="tab" aria-selected="false">Non-travel Entry</button>
           </div>
+          <div id="taEntryBody">
           <div class="ta-form-head">
             <strong id="taFormModeLabel">New Travel Entry</strong>
             <button type="button" class="linkbtn" id="taCancelEditBtn" hidden>Cancel edit</button>
@@ -389,6 +392,7 @@
           <div class="actions">
             <button type="button" class="btn" id="taSaveEntryBtn">Add Travel Entry</button>
             <button type="button" class="btn alt" id="taResetEntryBtn">Reset Form</button>
+          </div>
           </div>
         </div>
 
