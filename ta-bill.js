@@ -43,6 +43,7 @@
   ];
 
   var journeys = [];
+  var taSignatureUrl = ''; // transparent blue-ink PNG data URL, '' when none
   var editingId = null;
   var activeEntryType = 'travel';
   var empLocked = false;
@@ -1886,7 +1887,8 @@
           '<li>Cheapest mode of conveyance was utilized.</li>' +
           '<li>The journey performed by road for which conveyance has been claimed was over 1.6 km.</li>' +
         '</ol>' +
-        '<div class="ta-sig-right">' +
+        '<div class="ta-sig-right' + (taSignatureUrl ? ' has-sig' : '') + '">' +
+          (taSignatureUrl ? '<img class="ta-sig-img" alt="Signature" src="' + taSignatureUrl + '">' : '') +
           '<div class="ta-sig-line">..................................................</div>' +
           '<div>Signature of Officer Claiming T.A.</div>' +
         '</div>' +
@@ -2052,6 +2054,8 @@
       '.ta-cert-block li { margin-bottom: 2pt; }' +
       '.ta-sig-right { text-align: right; margin: 14pt 0 10pt; }' +
       '.ta-sig-line { letter-spacing: 0.5pt; }' +
+      '.ta-sig-right.has-sig { margin-top: 4pt; }' +
+      '.ta-sig-img { display: block; margin: 0 8pt -13pt auto; height: 34pt; max-width: 120pt; width: auto; position: relative; z-index: 1; object-fit: contain; -webkit-print-color-adjust: exact; print-color-adjust: exact; }' +
       '.ta-duty-cert { text-align: justify; margin: 8pt 0; }' +
       '.ta-bottom-sigs { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 14pt; }' +
       '.ta-pto-footer { display: none; }';
@@ -2437,8 +2441,187 @@
     }, 450);
   }
 
+  // ---- Officer signature (photo -> transparent blue-ink PNG) ----
+  var SIG_STORAGE_KEY = 'ta_signature_png_v1';
+  var SIG_INK = { r: 20, g: 61, b: 153 }; // #143d99, the blue pen used for all handwritten entries
+  var SIG_MAX_SOURCE = 1400;
+  var SIG_MAX_OUTPUT_W = 700;
+
+  function setSigStatus(text, kind, showRemove) {
+    var row = $('taSigStatusRow');
+    var chip = $('taSigChip');
+    var rm = $('taSigRemove');
+    if (!row || !chip) return;
+    row.hidden = !text;
+    chip.textContent = text || '';
+    chip.className = 'chip' + (kind ? ' ' + kind : '');
+    if (rm) rm.hidden = !showRemove;
+  }
+
+  function refreshSignatureUi() {
+    var img = $('taSigPreview');
+    var empty = $('taSigEmpty');
+    if (img) {
+      if (taSignatureUrl) img.src = taSignatureUrl;
+      img.hidden = !taSignatureUrl;
+    }
+    if (empty) empty.hidden = !!taSignatureUrl;
+  }
+
+  function loadImageFromFile(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var im = new Image();
+      im.onload = function () { URL.revokeObjectURL(url); resolve(im); };
+      im.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not open that image.')); };
+      im.src = url;
+    });
+  }
+
+  // Dark ink on light paper -> same ink as a transparent PNG in the bill's blue pen colour.
+  function signatureFromImage(im) {
+    var w = im.naturalWidth || im.width;
+    var h = im.naturalHeight || im.height;
+    if (!w || !h) throw new Error('Could not read that image.');
+    var scale = Math.min(1, SIG_MAX_SOURCE / Math.max(w, h));
+    var cw = Math.max(1, Math.round(w * scale));
+    var ch = Math.max(1, Math.round(h * scale));
+    var cv = document.createElement('canvas');
+    cv.width = cw; cv.height = ch;
+    var ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, cw, ch);   // transparent PNG/WebP sources are treated as white paper
+    ctx.drawImage(im, 0, 0, cw, ch);
+    var data = ctx.getImageData(0, 0, cw, ch);
+    var px = data.data;
+    var n = cw * ch;
+
+    var lum = new Uint8Array(n);
+    var hist = new Uint32Array(256);
+    for (var i = 0; i < n; i++) {
+      var l = Math.round(0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]);
+      lum[i] = l;
+      hist[l]++;
+    }
+    function percentile(p) {
+      var target = n * p, acc = 0;
+      for (var v = 0; v < 256; v++) { acc += hist[v]; if (acc >= target) return v; }
+      return 255;
+    }
+    var paper = percentile(0.9);
+    var ink = percentile(0.005);
+    if (paper - ink < 45) {
+      throw new Error('Signature not clear enough. Use dark ink on plain white paper with even light.');
+    }
+
+    var minX = cw, minY = ch, maxX = -1, maxY = -1;
+    var alpha = new Uint8Array(n);
+    for (var y = 0; y < ch; y++) {
+      for (var x = 0; x < cw; x++) {
+        var idx = y * cw + x;
+        var t = (paper - lum[idx]) / (paper - ink);       // 0 = paper, 1 = darkest ink
+        var a = (t - 0.2) / (0.6 - 0.2);                  // soft threshold removes paper noise/shadows
+        a = a < 0 ? 0 : (a > 1 ? 1 : a);
+        var a8 = Math.round(a * 255);
+        alpha[idx] = a8;
+        if (a8 > 90) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) throw new Error('No signature found in that photo.');
+
+    var pad = 6;
+    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+    maxX = Math.min(cw - 1, maxX + pad); maxY = Math.min(ch - 1, maxY + pad);
+    var sw = maxX - minX + 1;
+    var sh = maxY - minY + 1;
+
+    var crop = document.createElement('canvas');
+    crop.width = sw; crop.height = sh;
+    var cctx = crop.getContext('2d');
+    var out = cctx.createImageData(sw, sh);
+    for (var yy = 0; yy < sh; yy++) {
+      for (var xx = 0; xx < sw; xx++) {
+        var o = (yy * sw + xx) * 4;
+        out.data[o] = SIG_INK.r;
+        out.data[o + 1] = SIG_INK.g;
+        out.data[o + 2] = SIG_INK.b;
+        out.data[o + 3] = alpha[(minY + yy) * cw + (minX + xx)];
+      }
+    }
+    cctx.putImageData(out, 0, 0);
+
+    var finalCanvas = crop;
+    if (sw > SIG_MAX_OUTPUT_W) {
+      finalCanvas = document.createElement('canvas');
+      finalCanvas.width = SIG_MAX_OUTPUT_W;
+      finalCanvas.height = Math.max(1, Math.round(sh * SIG_MAX_OUTPUT_W / sw));
+      var fctx = finalCanvas.getContext('2d');
+      fctx.imageSmoothingQuality = 'high';
+      fctx.drawImage(crop, 0, 0, finalCanvas.width, finalCanvas.height);
+    }
+    return finalCanvas.toDataURL('image/png');
+  }
+
+  function persistSignature() {
+    try {
+      if (taSignatureUrl) window.localStorage.setItem(SIG_STORAGE_KEY, taSignatureUrl);
+      else window.localStorage.removeItem(SIG_STORAGE_KEY);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function loadSavedSignature() {
+    try {
+      var saved = window.localStorage.getItem(SIG_STORAGE_KEY) || '';
+      if (/^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(saved)) taSignatureUrl = saved;
+    } catch (e) {}
+    refreshSignatureUi();
+    if (taSignatureUrl) setSigStatus('Signature added to the bill', 'ok', true);
+  }
+
+  if ($('taSigInput')) {
+    $('taSigInput').addEventListener('change', function () {
+      var input = this;
+      var file = input.files && input.files[0];
+      if (!file) return;
+      if (!/^image\//.test(file.type)) {
+        setSigStatus('Please choose an image file (JPG, PNG, etc.).', 'bad', !!taSignatureUrl);
+        input.value = '';
+        return;
+      }
+      setSigStatus('Processing signature…', '', false);
+      loadImageFromFile(file).then(function (im) {
+        taSignatureUrl = signatureFromImage(im);
+        var saved = persistSignature();
+        refreshSignatureUi();
+        renderAll();
+        setSigStatus(saved ? 'Signature added to the bill' : 'Signature added for this session (could not be saved in this browser)',
+          saved ? 'ok' : 'warn', true);
+      }).catch(function (err) {
+        setSigStatus(err && err.message ? err.message : 'Could not process that image.', 'bad', !!taSignatureUrl);
+      }).then(function () { input.value = ''; });
+    });
+  }
+  if ($('taSigRemove')) {
+    $('taSigRemove').addEventListener('click', function () {
+      taSignatureUrl = '';
+      persistSignature();
+      refreshSignatureUi();
+      renderAll();
+      setSigStatus('', '', false);
+    });
+  }
+
   // ---- Initialize ----
   loadEmployeeDetails();
+  loadSavedSignature();
   applyDateLimits();
   resetEntryForm('travel');
   renderAll();

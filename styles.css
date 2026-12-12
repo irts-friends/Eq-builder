@@ -970,3 +970,18 @@ table.ta-journal-tbl td.ta-cont-merged-cell {
   color: var(--accent);
   margin-top: 4px;
 }
+
+/* Signature upload + placement on the bill */
+.ta-sig-upload { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; margin-top: 10px; }
+.ta-sig-upload .field { flex: 1 1 200px; min-width: 0; }
+.ta-sig-thumb {
+  width: 180px; height: 72px; display: flex; align-items: center; justify-content: center;
+  border: 1px dashed var(--border, #c9ced6); border-radius: 8px; background: #fff; overflow: hidden; text-align: center; padding: 4px;
+}
+.ta-sig-thumb img { max-width: 100%; max-height: 100%; display: block; }
+.ta-sig-img {
+  display: block; margin: 0 8pt -13pt auto; height: 34pt; max-width: 120pt; width: auto;
+  position: relative; z-index: 1; object-fit: contain;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.ta-sig-right.has-sig { margin-top: 4pt; }
