@@ -1679,7 +1679,7 @@
 
     syncContinuationToggleUI();
 
-    var minRows = 10;
+    var minRows = 15;
     var t1Body = '';
     var usedRows = 0;
 
