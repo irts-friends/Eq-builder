@@ -262,8 +262,9 @@
     }
     if ($('taEmpLockHint')) {
       $('taEmpLockHint').textContent = empLocked
-        ? 'Employee details are saved and locked. Click "Edit Employee Details" to make changes.'
+        ? ''
         : 'Month starts blank on reset; other employee details are remembered after saving.';
+      $('taEmpLockHint').hidden = empLocked;
     }
     try {
       localStorage.setItem(EMP_LOCK_KEY, empLocked ? '1' : '0');
@@ -477,6 +478,7 @@
     var h = $('taDateHint');
     if (!h) return;
     h.textContent = msg;
+    h.hidden = !msg;
     h.className = 'hint' + (isErr ? ' err' : '');
   }
 
@@ -484,7 +486,7 @@
     var b = getDateBounds();
     showDateHint(b.isMonth
       ? 'Dates are limited to ' + b.label + ', the month selected in Employee Details.'
-      : 'Select the month and year in Employee Details to limit dates to that month.', false);
+      : '', false);
   }
 
   function applyDateLimits() {
@@ -1558,7 +1560,7 @@
     clearAllBtn.hidden = sortedList.length === 0;
 
     if (!sortedList.length) {
-      box.innerHTML = '<p class="hint">No entries added yet. Use "Travel Entry" or "Non-travel Entry" above, or import from an existing TA bill PDF.</p>';
+      box.innerHTML = '<p class="hint">No entries added yet.</p>';
       return;
     }
 

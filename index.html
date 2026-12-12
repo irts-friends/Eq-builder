@@ -275,7 +275,6 @@
             <span class="chip" id="taPdfChip">Reading TA PDF…</span>
             <button type="button" class="linkbtn" id="taClearPdf">Clear notice</button>
           </div>
-          <p class="hint">Extracts journey rows (dates, train no., times, stations, km, days, object, rate) from an existing TA Journal PDF.</p>
         </div>
 
         <div class="ta-cont-toggle-box" id="taContToggleBox">
@@ -286,7 +285,7 @@
           </button>
         </div>
 
-        <p class="hint" id="taDateHint">Select the month and year in Employee Details to limit dates to that month.</p>
+        <p class="hint" id="taDateHint" hidden></p>
 
         <div class="ta-form-box" id="taEntryFormBox">
           <div class="ta-subtabs" role="tablist" aria-label="Entry type">
@@ -422,12 +421,10 @@
           <button type="button" class="btn alt" id="taPreviewToggleBtn" aria-expanded="true">Hide TA Bill Preview</button>
           <button type="button" class="btn" id="taDownloadPdfBtn">Download as PDF</button>
         </div>
-        <p class="hint">Entries are automatically sorted in chronological date-wise order in the preview and PDF.</p>
       </section>
 
       <section class="card" id="taSigCard">
         <h2>Officer's Signature</h2>
-      
         <div class="ta-sig-upload">
           <div class="ta-sig-thumb" id="taSigThumb">
             <span class="hint" id="taSigEmpty">No signature uploaded</span>
@@ -442,7 +439,6 @@
           <span class="chip" id="taSigChip"></span>
           <button type="button" class="linkbtn" id="taSigRemove" hidden>Remove signature</button>
         </div>
-
       </section>
 
       <section class="card ta-sheet-card" id="taPreviewCard">
