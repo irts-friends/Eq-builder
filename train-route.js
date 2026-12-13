@@ -1,6 +1,5 @@
 (function () {
   var WORKER_ROUTE_URL = "https://ir-train-route-proxy.giveitback21.workers.dev";
-  var CACHE_DAYS = 90;
   var TIMEOUT_MS = 20000;
 
   var routeSection = document.getElementById("trainRouteSection");
@@ -90,20 +89,17 @@
     } catch (e) {}
   }
 
+  // Shared 90-day browser cache (route-cache.js); the same entry is used by the TA bill tab.
   function readCache(num) {
-    var raw = lsGet("trr_cache_" + num);
-    if (!raw) return null;
-    try {
-      var parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.ts === "number" && parsed.data && (Date.now() - parsed.ts < CACHE_DAYS * 86400000)) {
-        return parsed.data;
-      }
-    } catch (e) {}
-    return null;
+    if (!window.RouteCache) return null;
+    var body = window.RouteCache.read(num);
+    if (!body) return null;
+    var normalized = normalizeRouteData(body, num);
+    return normalized && normalized.route.length ? normalized : null;
   }
 
-  function writeCache(num, data) {
-    lsSet("trr_cache_" + num, JSON.stringify({ ts: Date.now(), data: data }));
+  function writeCache(num, rawBody) {
+    if (window.RouteCache) window.RouteCache.write(num, rawBody);
   }
 
   function extractTrainNumber(rawVal) {
@@ -342,7 +338,7 @@
       return;
     }
 
-    // Reuse 7-day localStorage cache without calling the API again
+    // Reuse the shared 90-day localStorage cache without calling the Worker/API again
     var cached = readCache(num);
     if (cached) {
       renderRoute(cached, num);
@@ -378,7 +374,7 @@
             showNodes(makeMsg("err", "No halting station data returned for train " + num + "."));
             return;
           }
-          writeCache(num, normalized);
+          writeCache(num, body);
           renderRoute(normalized, num);
           return;
         }

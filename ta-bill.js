@@ -2139,8 +2139,6 @@
 
   // ---- Cloudflare Worker + RapidAPI 5-Digit Train Route & Station Auto-Fill ----
   var WORKER_ROUTE_URL = 'https://ir-train-route-proxy.giveitback21.workers.dev';
-  var ROUTE_CACHE_PREFIX = 'tr_';
-  var ROUTE_CACHE_TTL_MS = 90 * 86400000; // 90 days
   var NEGATIVE_CACHE_TTL_MS = 10 * 60000; // 10 min guard against repeated failed lookups while typing
 
   var activeRouteStops = [];
@@ -2239,29 +2237,17 @@
     lbl.hidden = false;
   }
 
+  // Shared 90-day browser cache (route-cache.js); the same entry is used by the Create Request tab.
   function readRouteLocalCache(trainNo) {
-    try {
-      var raw = window.localStorage.getItem(ROUTE_CACHE_PREFIX + trainNo);
-      if (!raw) return null;
-      var parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.data) return null;
-      if (Date.now() - parsed.savedAt > ROUTE_CACHE_TTL_MS) {
-        window.localStorage.removeItem(ROUTE_CACHE_PREFIX + trainNo);
-        return null;
-      }
-      return parsed.data;
-    } catch (e) {
-      return null;
-    }
+    if (!window.RouteCache) return null;
+    var body = window.RouteCache.read(trainNo);
+    if (!body) return null;
+    var normalized = normalizeTrainRoutePayload(body, trainNo);
+    return normalized && normalized.stops.length ? normalized : null;
   }
 
-  function writeRouteLocalCache(trainNo, data) {
-    try {
-      window.localStorage.setItem(
-        ROUTE_CACHE_PREFIX + trainNo,
-        JSON.stringify({ savedAt: Date.now(), data: data })
-      );
-    } catch (e) {}
+  function writeRouteLocalCache(trainNo, rawBody) {
+    if (window.RouteCache) window.RouteCache.write(trainNo, rawBody);
   }
 
   function setRouteStatus(text, kind) {
@@ -2441,7 +2427,7 @@
         return;
       }
       delete failedTrainTimestamps[trainNo];
-      writeRouteLocalCache(trainNo, normalized);
+      writeRouteLocalCache(trainNo, json);
       applyNormalizedRouteToForm(normalized, 'live');
     } catch (err) {
       if (err && err.name === 'AbortError') return;

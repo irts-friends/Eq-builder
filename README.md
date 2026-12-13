@@ -11,11 +11,12 @@ Web-based utility for Indian Railways officers featuring three integrated tools:
 - `index.html` — Page structure and UI layout for all three tabs
 - `styles.css` — Light/dark theme tokens, form states, train route timeline styles, and A4 TA Journal preview styles
 - `app.js` — Tab routing, ticket PDF & 139 SMS parser, EQ message builder, request verifier, and `directory-data.xlsx` reader
-- `train-route.js` — RailRadar train route lookup (`haltsOnly=true`), show/hide toggle, and 7-day `localStorage` cache
+- `route-cache.js` — Shared 90-day browser cache for train routes (used by both tabs, so each train is fetched at most once per browser)
+- `train-route.js` — RailRadar train route lookup (`haltsOnly=true`), show/hide toggle, and shared 90-day `localStorage` cache (`route-cache.js`, also used by the TA bill tab)
 - `ta-bill.js` — Monthly TA Bill builder, `localStorage` employee persistence (excluding Month), shared add/edit journey form, TA bill PDF row importer, chronological date sorting, live A4 preview, and PDF export
 - `directory-data.xlsx` — Excel workbook containing `IRTS_Officers` and `Sr_DCM_Contacts`
 
 ## GitHub Pages Deployment
 
-1. Upload `index.html`, `styles.css`, `app.js`, `train-route.js`, `ta-bill.js`, `directory-data.xlsx`, and `README.md` to the root of your GitHub repository.
+1. Upload `index.html`, `styles.css`, `app.js`, `route-cache.js`, `train-route.js`, `ta-bill.js`, `directory-data.xlsx`, and `README.md` to the root of your GitHub repository.
 2. Go to **Settings → Pages**, select your branch (`main`) and `/ (root)` folder, and save.
