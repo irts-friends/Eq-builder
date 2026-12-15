@@ -4,18 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://ir-train-route-proxy.giveitback21.workers.dev; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
+<meta name="referrer" content="no-referrer">
 <style>:root{color-scheme:light}body{margin:0}[hidden]{display:none!important}</style>
 <title>EQ Request Builder</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Kalam:wght@400;700&family=Space+Grotesk:wght@500;600&display=swap">
 <link rel="stylesheet" href="styles.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-<script async src="https://www.googletagmanager.com/gtm.js?id=GTM-MQ285D5C"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-</script>
 </head>
 <body>
 <div class="wrap">
@@ -436,7 +431,7 @@
           </div>
           <div class="field">
             <label for="taSigInput">Signature photo <span class="muted">(optional)</span></label>
-            <input type="file" id="taSigInput" accept="image/*">
+            <input type="file" id="taSigInput" accept="image/jpeg,image/png,image/webp">
           </div>
         </div>
         <div class="status" id="taSigStatusRow" hidden>
@@ -461,9 +456,12 @@
   </div>
 </section>
 
+<script src="secure-store.js"></script>
+<script src="pdf-guard.js"></script>
 <script src="app.js"></script>
 <script src="route-cache.js"></script>
 <script src="train-route.js"></script>
 <script src="ta-bill.js"></script>
+<script src="pdfjs-loader.js"></script>
 </body>
 </html>

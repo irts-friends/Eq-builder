@@ -286,33 +286,6 @@
     setRouteVisible(true, triggerBtn.disabled);
   }
 
-  function fetchWithFallback(num, signal) {
-    function attempt(useQueryKey) {
-      var query = ["haltsOnly=true"];
-      var init = { signal: signal };
-      if (useQueryKey) {
-        query.push("apiKey=" + encodeURIComponent(RAILRADAR_API_KEY));
-      } else {
-        init.headers = { "Authorization": "Bearer " + RAILRADAR_API_KEY };
-      }
-      var url = API_BASE + encodeURIComponent(num) + "?" + query.join("&");
-      return fetch(url, init).then(function (resp) {
-        return resp.text().then(function (rawText) {
-          var json = null;
-          try {
-            json = JSON.parse(rawText);
-          } catch (parseErr) {}
-          return { status: resp.status, body: json };
-        });
-      });
-    }
-
-    return attempt(false).catch(function (err) {
-      if (err && err.name === "AbortError") throw err;
-      return attempt(true);
-    });
-  }
-
   function handleLookup() {
     var trimmed = trainInput.value.trim();
     if (!trimmed) {

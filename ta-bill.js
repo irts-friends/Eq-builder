@@ -229,6 +229,9 @@
     return errors;
   }
 
+  var empLoaded = false;              // saved details have been read (and decrypted)
+  var empTouchedBeforeLoad = false;   // user typed before they arrived: never overwrite that
+
   function saveEmployeeDetails() {
     var obj = {};
     EMP_PERSIST_IDS.forEach(function (id) {
@@ -238,9 +241,7 @@
     if (obj.taYear !== '2026' && obj.taYear !== '2027') {
       obj.taYear = '2026';
     }
-    try {
-      localStorage.setItem(EMP_STORAGE_KEY, JSON.stringify(obj));
-    } catch (e) {}
+    if (empLoaded && window.SecureStore) SecureStore.setItem(EMP_STORAGE_KEY, JSON.stringify(obj));
   }
 
   function applyEmployeeLockState(locked) {
@@ -301,38 +302,42 @@
     if ($('taRailway')) $('taRailway').value = EMP_DEFAULTS.taRailway;
     if ($('taRules')) $('taRules').value = EMP_DEFAULTS.taRules;
 
+    var store = window.SecureStore;
     var saved = null;
-    try {
-      saved = JSON.parse(localStorage.getItem(EMP_STORAGE_KEY) || 'null');
-    } catch (e) {}
-
-    if (saved && typeof saved === 'object') {
-      EMP_PERSIST_IDS.forEach(function (id) {
-        if (saved[id] !== undefined && saved[id] !== '' && $(id)) {
-          if (id === 'taYear') {
-            $(id).value = (saved[id] === '2026' || saved[id] === '2027') ? saved[id] : '2026';
-          } else {
-            $(id).value = saved[id];
+    return (store ? store.getItem(EMP_STORAGE_KEY) : Promise.resolve(null)).then(function (raw) {
+      try { saved = JSON.parse(raw || 'null'); } catch (e) { saved = null; }
+      if (empTouchedBeforeLoad) return null;
+      if (saved && typeof saved === 'object') {
+        EMP_PERSIST_IDS.forEach(function (id) {
+          if (saved[id] !== undefined && saved[id] !== '' && $(id)) {
+            if (id === 'taYear') {
+              $(id).value = (saved[id] === '2026' || saved[id] === '2027') ? saved[id] : '2026';
+            } else {
+              $(id).value = saved[id];
+            }
           }
-        }
-      });
-    } else {
-      try {
-        var eqRef = JSON.parse(localStorage.getItem('eq-ref') || 'null');
+        });
+        return null;
+      }
+      // Nothing saved yet: borrow the name remembered by the Create request tab.
+      return store ? store.getItem('eq-ref').then(function (refRaw) {
+        var eqRef = null;
+        try { eqRef = JSON.parse(refRaw || 'null'); } catch (e) {}
         if (eqRef) {
           var nm = eqRef.n === '__other__' ? (eqRef.o || '') : (eqRef.n || '');
           if (nm && !/\d/.test(nm) && $('taName') && !$('taName').value) $('taName').value = nm;
         }
+      }) : null;
+    }).catch(function () {}).then(function () {
+      empLoaded = true;
+      syncDailyRateFromLevel();
+      var wasLocked = false;
+      try {
+        wasLocked = localStorage.getItem(EMP_LOCK_KEY) === '1';
       } catch (e) {}
-    }
-
-    syncDailyRateFromLevel();
-
-    var wasLocked = false;
-    try {
-      wasLocked = localStorage.getItem(EMP_LOCK_KEY) === '1';
-    } catch (e) {}
-    applyEmployeeLockState(wasLocked);
+      // Only start locked if the details it protects were actually restored.
+      applyEmployeeLockState(wasLocked && !!saved && !empTouchedBeforeLoad);
+    });
   }
 
   if ($('taSaveEmpBtn')) {
@@ -365,11 +370,13 @@
     var el = $(id);
     if (!el) return;
     el.addEventListener('input', function () {
+      if (!empLoaded) empTouchedBeforeLoad = true;
       saveEmployeeDetails();
       updateEntryRateBox();
-      renderAll();
+      scheduleRender();
     });
     el.addEventListener('change', function () {
+      if (!empLoaded) empTouchedBeforeLoad = true;
       saveEmployeeDetails();
       updateEntryRateBox();
       renderAll();
@@ -387,7 +394,8 @@
     $('taYear').addEventListener('change', onPeriodChange);
   }
   if ($('taContingent')) {
-    $('taContingent').addEventListener('input', renderAll);
+    $('taContingent').addEventListener('input', scheduleRender);
+    $('taContingent').addEventListener('change', renderAll);
   }
 
   // ---- Date & Sorting Helpers ----
@@ -1162,15 +1170,7 @@
   }
 
   async function extractTaEntriesFromPdf(file) {
-    if (!window.pdfjsLib) {
-      throw new Error('PDF reader library could not load.');
-    }
-    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    }
-
-    var buf = await file.arrayBuffer();
-    var pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    var pdf = await PdfGuard.open(file, 'TA bill PDF');
     var allItems = [];
     var fullText = '';
 
@@ -1961,7 +1961,18 @@
       '</div>';
   }
 
+  // Typing in a field only schedules a refresh: one rebuild after the user pauses, instead of one per
+  // keystroke. Anything that commits data (add/save/print/download/blur) calls renderAll() directly,
+  // which also cancels a pending refresh.
+  var renderTimer = null;
+  var RENDER_DEBOUNCE_MS = 250;
+  function scheduleRender() {
+    if (renderTimer) clearTimeout(renderTimer);
+    renderTimer = setTimeout(function () { renderTimer = null; renderAll(); }, RENDER_DEBOUNCE_MS);
+  }
+
   function renderAll() {
+    if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
     var sorted = getSortedJourneys();
     var sum = computeSummary(sorted);
     renderEntriesList(sorted);
@@ -2099,10 +2110,11 @@
         '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Kalam:wght@400;700&display=swap">' +
         '<style>' + printCss + '</style></head><body>' +
         paperHtml +
-        '<script>setTimeout(function () { try { window.focus(); window.print(); } catch (e) {} }, 350);<\/script>' +
         '</body></html>'
       );
       printWin.document.close();
+      // Printed from this page (not an inline script in the popup) so a strict Content-Security-Policy works.
+      setTimeout(function () { try { printWin.focus(); printWin.print(); } catch (e) {} }, 350);
     } catch (e) {
       try { printWin.close(); } catch (x) {}
       triggerSamePagePrint();
@@ -2460,10 +2472,13 @@
   }
 
   // ---- Officer signature (photo -> transparent blue-ink PNG) ----
-  var SIG_STORAGE_KEY = 'ta_signature_png_v1';
+  var SIG_LEGACY_KEY = 'ta_signature_png_v1';   // older versions saved the signature here; it is deleted on load
   var SIG_INK = { r: 20, g: 61, b: 153 }; // #143d99, the blue pen used for all handwritten entries
   var SIG_MAX_SOURCE = 1400;
   var SIG_MAX_OUTPUT_W = 700;
+  var SIG_MAX_BYTES = 2 * 1024 * 1024;            // largest photo accepted
+  var SIG_MAX_DIM = 4000;                          // longest side accepted, in pixels
+  var SIG_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
   function setSigStatus(text, kind, showRemove) {
     var row = $('taSigStatusRow');
@@ -2585,43 +2600,41 @@
     return finalCanvas.toDataURL('image/png');
   }
 
-  function persistSignature() {
-    try {
-      if (taSignatureUrl) window.localStorage.setItem(SIG_STORAGE_KEY, taSignatureUrl);
-      else window.localStorage.removeItem(SIG_STORAGE_KEY);
-      return true;
-    } catch (e) {
-      return false;
-    }
+  // The signature lives in memory only: it is never written to localStorage, so it is gone on reload.
+  function purgeLegacySignature() {
+    try { window.localStorage.removeItem(SIG_LEGACY_KEY); } catch (e) {}
   }
 
-  function loadSavedSignature() {
-    try {
-      var saved = window.localStorage.getItem(SIG_STORAGE_KEY) || '';
-      if (/^data:image\/png;base64,[A-Za-z0-9+\/=]+$/.test(saved)) taSignatureUrl = saved;
-    } catch (e) {}
-    refreshSignatureUi();
-    if (taSignatureUrl) setSigStatus('Signature added to the bill', 'ok', true);
-  }
+  function sigMb(n) { return (n / (1024 * 1024)).toFixed(1) + ' MB'; }
 
   if ($('taSigInput')) {
     $('taSigInput').addEventListener('change', function () {
       var input = this;
       var file = input.files && input.files[0];
       if (!file) return;
-      if (!/^image\//.test(file.type)) {
-        setSigStatus('Please choose an image file (JPG, PNG, etc.).', 'bad', !!taSignatureUrl);
+      if (SIG_TYPES.indexOf(file.type) < 0) {
+        setSigStatus('Please choose a JPG, PNG or WebP image.', 'bad', !!taSignatureUrl);
+        input.value = '';
+        return;
+      }
+      if (file.size > SIG_MAX_BYTES) {
+        setSigStatus('This image is ' + sigMb(file.size) + '. The maximum allowed size is ' + sigMb(SIG_MAX_BYTES) +
+          '. Choose a smaller photo or crop it first.', 'bad', !!taSignatureUrl);
         input.value = '';
         return;
       }
       setSigStatus('Processing signature…', '', false);
       loadImageFromFile(file).then(function (im) {
+        var w = im.naturalWidth || im.width;
+        var h = im.naturalHeight || im.height;
+        if (w > SIG_MAX_DIM || h > SIG_MAX_DIM) {
+          throw new Error('This image is ' + w + ' × ' + h + ' px. The maximum allowed is ' + SIG_MAX_DIM + ' × ' + SIG_MAX_DIM +
+            ' px. Resize or crop it and try again.');
+        }
         taSignatureUrl = signatureFromImage(im);
-        var saved = persistSignature();
         refreshSignatureUi();
         renderAll();
-        setSigStatus(saved ? 'Signature added to the bill' : 'Signature added for this session (could not be saved in this browser)',
-          saved ? 'ok' : 'warn', true);
+        setSigStatus('Signature added to the bill', 'ok', true);
       }).catch(function (err) {
         setSigStatus(err && err.message ? err.message : 'Could not process that image.', 'bad', !!taSignatureUrl);
       }).then(function () { input.value = ''; });
@@ -2630,7 +2643,6 @@
   if ($('taSigRemove')) {
     $('taSigRemove').addEventListener('click', function () {
       taSignatureUrl = '';
-      persistSignature();
       refreshSignatureUi();
       renderAll();
       setSigStatus('', '', false);
@@ -2638,9 +2650,15 @@
   }
 
   // ---- Initialize ----
-  loadEmployeeDetails();
-  loadSavedSignature();
+  purgeLegacySignature();
+  var employeeLoading = loadEmployeeDetails();   // defaults now, saved (encrypted) details a moment later
+  refreshSignatureUi();
   applyDateLimits();
   resetEntryForm('travel');
   renderAll();
+  employeeLoading.then(function () {
+    applyDateLimits();
+    resetEntryForm('travel');
+    renderAll();
+  });
 })();

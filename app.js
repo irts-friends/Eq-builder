@@ -7,10 +7,6 @@
   var smsCollapsed = false;
   var smsPromptCollapsed = false;
 
-  if (window.pdfjsLib) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-  }
-
   function applyFieldLock(id, isLocked) {
     var el = $(id);
     if (!el) return;
@@ -317,18 +313,7 @@
   }
 
   async function extractPdfData(file) {
-    if (!window.pdfjsLib) throw new Error('PDF reader library could not load. Check your internet connection or paste the 139 SMS instead.');
-    var buf = await file.arrayBuffer();
-    var head = new Uint8Array(buf.slice(0, 5));
-    if (head.length < 5 || head[0] !== 0x25 || head[1] !== 0x50 || head[2] !== 0x44 || head[3] !== 0x46 || head[4] !== 0x2D) {
-      throw new Error('Invalid PDF file. Please upload a valid ticket PDF.');
-    }
-    var pdf;
-    try {
-      pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-    } catch (e) {
-      throw new Error('Invalid or corrupted PDF file. Please upload a valid ticket PDF.');
-    }
+    var pdf = await PdfGuard.open(file, 'ticket PDF');
     var pagesText = [];
     var page1Items = [];
     var maxPages = Math.min(pdf.numPages, 2);
@@ -568,7 +553,9 @@
     var ch = $('contact').value.trim();
     $('contactHint').hidden = !ch || !!contactValue();
     $('fallback').style.display = 'none';
-    try { localStorage.setItem('eq-ref', JSON.stringify({ n: $('refName').value, o: $('refOther').value, b: $('batch').value, p: $('postedAs').value })); } catch (e) {}
+    if (refLoaded && window.SecureStore) {
+      SecureStore.setItem('eq-ref', JSON.stringify({ n: $('refName').value, o: $('refOther').value, b: $('batch').value, p: $('postedAs').value }));
+    }
   }
 
   $('wa').addEventListener('click', function (e) { if (this.getAttribute('aria-disabled') === 'true') e.preventDefault(); });
@@ -625,7 +612,7 @@
 
   // remembered name and batch
   var savedRef = null;
-  try { savedRef = JSON.parse(localStorage.getItem('eq-ref') || 'null'); } catch (e) {}
+  var refLoaded = false;   // nothing is written back until the saved copy has been read
 
   var SAMPLE = [
     'PNR 6712695607',
@@ -1210,16 +1197,23 @@
     $('postedAs').value = '';
     render();
   });
-  if (savedRef) {
-    if (savedRef.b) {
-      $('batch').value = savedRef.b;
-      populateNames(savedRef.n || '');
-      if (savedRef.o) $('refOther').value = savedRef.o;
-    } else {
-      populateNames('');
+  populateNames('');
+  (window.SecureStore ? SecureStore.getItem('eq-ref') : Promise.resolve(null)).then(function (raw) {
+    try { savedRef = JSON.parse(raw || 'null'); } catch (e) { savedRef = null; }
+  }, function () { savedRef = null; }).then(function () {
+    refLoaded = true;
+    if (savedRef && !$('batch').value && !$('refName').value) {
+      if (savedRef.b) {
+        $('batch').value = savedRef.b;
+        populateNames(savedRef.n || '');
+        if (savedRef.o) $('refOther').value = savedRef.o;
+      }
+      if (savedRef.p) $('postedAs').value = savedRef.p;
+      $('refOtherBox').hidden = $('refName').value !== '__other__';
+      render();
+      verify();
     }
-    if (savedRef.p) $('postedAs').value = savedRef.p;
-  } else { populateNames(''); }
+  });
 
   // ---- Views ----
   function showView(v) {
